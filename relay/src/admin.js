@@ -1,5 +1,5 @@
 // Admin page served at /admin. Behind Cloudflare Access in production (your Cloudflare
-// login decides who can open it). Locally it asks for ADMIN_TOKEN instead.
+// login decides who can open it). Locally it opens without a login.
 export const ADMIN_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -60,12 +60,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
 
   <section id="login" hidden>
     <div class="card">
-      <div id="loginText">Enter the admin token (<code>ADMIN_TOKEN</code>).</div>
-      <form id="loginForm">
-        <input id="token" type="password" placeholder="Admin token" autocomplete="current-password" required>
-        <button type="submit">Open</button>
-      </form>
-      <div class="err" id="loginErr"></div>
+      <div>Your Cloudflare Access sign-in expired. <a href="/admin">Reload</a> to sign in again.</div>
     </div>
   </section>
 
@@ -117,13 +112,11 @@ export const ADMIN_HTML = `<!DOCTYPE html>
       "playing now" = checked in during the last 75 s · play time counts in 30 s steps ·
       peaks and the chart use a snapshot every 5 min.
       <span id="who"></span>
-      <button class="ghost" id="logout" type="button" hidden>Forget token</button>
     </div>
     <div class="err" id="err"></div>
   </section>
 </main>
 <script>
-const KEY = "gtavhs-admin-token";
 const $ = (id) => document.getElementById(id);
 const tz = -new Date().getTimezoneOffset();
 const DEVICE_NAMES = { "web-mobile": "Phone / tablet (web)", "web-desktop": "Computer (web)", "desktop": "Desktop app" };
@@ -158,25 +151,16 @@ function meterCell(tr, frac) {
 }
 
 async function load() {
-  const token = localStorage.getItem(KEY);
-  const headers = token ? { Authorization: "Bearer " + token } : {};
   let res;
   try {
-    res = await fetch("/admin/api?tz=" + tz, { headers, cache: "no-store", credentials: "same-origin" });
+    res = await fetch("/admin/api?tz=" + tz, { cache: "no-store", credentials: "same-origin" });
   } catch (e) {
     $("err").textContent = "Can't reach the server. Retrying…";
     return;
   }
   if (res.status === 401) {
-    const body = await res.json().catch(() => ({}));
     $("dash").hidden = true;
     $("login").hidden = false;
-    if (body.mode === "access") {
-      $("loginText").textContent = "Your Cloudflare Access sign-in expired. Reload the page to sign in again.";
-      $("loginForm").hidden = true;
-    } else {
-      if (token) { localStorage.removeItem(KEY); $("loginErr").textContent = "Wrong token."; }
-    }
     $("sub").textContent = "";
     return;
   }
@@ -184,7 +168,6 @@ async function load() {
   $("err").textContent = "";
   $("login").hidden = true;
   $("dash").hidden = false;
-  $("logout").hidden = !token;
   $("who").textContent = s.signedInAs ? " · signed in as " + s.signedInAs + " (Cloudflare Access)" : "";
   $("sub").textContent = "Updated " + new Date(s.now).toLocaleTimeString();
 
@@ -274,14 +257,6 @@ async function load() {
   fill("devices", s.devices, (r) => DEVICE_NAMES[r.device] || r.device);
 }
 
-$("loginForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  localStorage.setItem(KEY, $("token").value);
-  $("token").value = "";
-  $("loginErr").textContent = "";
-  load();
-});
-$("logout").addEventListener("click", () => { localStorage.removeItem(KEY); load(); });
 load();
 setInterval(load, 15000);
 </script>

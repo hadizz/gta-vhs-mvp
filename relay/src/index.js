@@ -7,9 +7,9 @@
 //   GET  /admin/api   Stats JSON.
 //   cron */5 min      Records the live player count (peaks, 24 h chart).
 //
-// Admin login: when ACCESS_TEAM and ACCESS_AUD are set, /admin is meant to sit behind a
-// Cloudflare Access application, and the Worker also verifies Access's signed login token.
-// Without them (local dev), /admin/api takes "Authorization: Bearer <ADMIN_TOKEN>".
+// Admin login: /admin sits behind a Cloudflare Access application (ACCESS_TEAM, ACCESS_AUD),
+// and the Worker also verifies Access's signed login token. Without those settings the admin
+// page only opens on localhost (local dev) and is locked everywhere else.
 //
 // Rooms are Durable Objects. Each forwards a player's messages to the others in the
 // room, hands out player slots, decides who gets a car when two players try at once,
@@ -105,7 +105,7 @@ export default {
     }
 
     if (path === "/admin") {
-      if (accessMode(env) && !(await accessUser(request, env))) {
+      if (!(await adminAllowed(request, env, url))) {
         return new Response("Sign in through Cloudflare Access to open this page.", { status: 403 });
       }
       return new Response(ADMIN_HTML, {
@@ -114,16 +114,8 @@ export default {
     }
 
     if (path === "/admin/api") {
-      let who = null;
-      if (accessMode(env)) {
-        who = await accessUser(request, env);
-        if (!who) return json({ error: "unauthorized", mode: "access" }, 401);
-      } else {
-        const auth = request.headers.get("Authorization") || "";
-        if (!env.ADMIN_TOKEN || !timingSafeEqual(auth, `Bearer ${env.ADMIN_TOKEN}`)) {
-          return json({ error: "unauthorized", mode: "token" }, 401);
-        }
-      }
+      if (!(await adminAllowed(request, env, url))) return json({ error: "unauthorized" }, 401);
+      const who = accessMode(env) ? await accessUser(request, env) : null;
       const tz = clampInt(url.searchParams.get("tz"), -840, 840, 0); // minutes east of UTC
       return json({ ...(await stats(env, tz)), signedInAs: who });
     }
@@ -149,6 +141,12 @@ export default {
 
 function accessMode(env) {
   return Boolean(env.ACCESS_TEAM && env.ACCESS_AUD);
+}
+
+/** Access sign-in when configured; otherwise only local dev (localhost) gets in. */
+async function adminAllowed(request, env, url) {
+  if (accessMode(env)) return Boolean(await accessUser(request, env));
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1";
 }
 
 let accessKeys = null; // { at, keys: Map<kid, CryptoKey> }
@@ -310,15 +308,6 @@ async function stats(env, tzMinutes) {
 function clampInt(v, lo, hi, dflt) {
   const n = Number.parseInt(v ?? "", 10);
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
-}
-
-function timingSafeEqual(a, b) {
-  const ea = new TextEncoder().encode(a);
-  const eb = new TextEncoder().encode(b);
-  if (ea.length !== eb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ea.length; i++) diff |= ea[i] ^ eb[i];
-  return diff === 0;
 }
 
 // --- Rooms -------------------------------------------------------------------

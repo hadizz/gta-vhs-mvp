@@ -83,7 +83,7 @@ Limits: play time is measured in 30-second steps. A tab left in the background f
 | Other players | `scripts/remote_player.gd`; shared look in `scripts/avatar.gd` |
 | Sync, PvP, car ownership | the "Online" section of `scripts/main.gd` |
 
-**Run locally.** The admin token is `ADMIN_TOKEN` in `relay/.dev.vars`.
+**Run locally.** On localhost the admin page opens without a login.
 
 ```bash
 cd relay && npm install
@@ -120,7 +120,7 @@ In the Cloudflare dashboard, go to **Zero Trust → Access → Applications → 
    npx wrangler secret put ACCESS_AUD    # the AUD tag
    ```
 
-Once both are set, `/admin` only opens for someone who signed in through Access. Without them (local dev), `/admin/api` takes `Authorization: Bearer <ADMIN_TOKEN>` instead.
+Once both are set, `/admin` only opens for someone who signed in through Access. Without them, the admin page only opens on localhost (local dev).
 
 ## Controls
 
