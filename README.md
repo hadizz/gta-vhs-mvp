@@ -33,6 +33,17 @@ Headless sanity check (should print nothing but the engine banner):
 | Toggle VHS effect | F1 |
 | Restart | R |
 
+**Touch (phones and tablets):** on-screen controls appear after the first touch.
+
+| Control | What it does |
+|---|---|
+| Left half of the screen | Floating stick: walk, or throttle and steer in the car |
+| Right half of the screen | Floating stick: aim; push past about a third of the way to fire |
+| CAR button | Enter or exit the car |
+| VHS / R buttons | Toggle the VHS effect / restart |
+
+Landscape plays best. Portrait works too: the camera keeps a fixed width and the HUD is scaled up. The touch UI is `scripts/touch_controls.gd`; it drives the same input actions as the keyboard, so player and car code are shared.
+
 The input map is registered in code at startup (`scripts/main.gd`, `_setup_input`), not in `project.godot`.
 
 ## Tweaking the VHS look
@@ -72,6 +83,7 @@ scripts/car.gd          arcade car controller on CharacterBody3D
 scripts/camera_rig.gd   fixed 45°/45° orthographic follow camera
 scripts/dummy.gd        target: flash red, tip over, respawn after 4 s
 scripts/hud.gd          kills, hint, camcorder overlay
+scripts/touch_controls.gd  on-screen sticks and buttons for touch devices
 scripts/mesh_util.gd    small helpers for primitive meshes and colliders (extra helper file)
 shaders/vhs.gdshader    the VHS post-process
 ```

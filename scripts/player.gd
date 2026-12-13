@@ -12,6 +12,10 @@ const TRACER_TIME: float = 0.05
 const SHOT_MASK: int = 1 | 4 | 8
 
 var camera_rig: CameraRig
+## Touch mode: aim comes from the on-screen stick (aim_input, screen space, y down)
+## instead of the mouse; with no aim input the player faces where it walks.
+var touch_mode: bool = false
+var aim_input: Vector2 = Vector2.ZERO
 
 var _visual: Node3D
 var _muzzle: Marker3D
@@ -71,6 +75,9 @@ func _physics_process(delta: float) -> void:
 
 ## Raycast from the camera through the mouse onto the ground plane (y = 0).
 func _aim() -> void:
+	if touch_mode:
+		_touch_aim()
+		return
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	if cam == null:
 		return
@@ -83,6 +90,20 @@ func _aim() -> void:
 	to.y = 0.0
 	if to.length() > 0.3:
 		_visual.rotation.y = atan2(-to.x, -to.z)
+
+
+func _touch_aim() -> void:
+	var dir: Vector3 = Vector3.ZERO
+	if aim_input.length() > 0.1:
+		dir = camera_rig.ground_right() * aim_input.x - camera_rig.ground_forward() * aim_input.y
+	elif velocity.length() > 0.1:
+		dir = velocity
+	dir.y = 0.0
+	if dir.length() < 0.01:
+		return
+	dir = dir.normalized()
+	_aim_point = global_position + dir * 10.0
+	_visual.rotation.y = atan2(-dir.x, -dir.z)
 
 
 func _shoot() -> void:

@@ -9,17 +9,34 @@ extends Node3D
 @export var look_ahead: float = 0.35
 
 @onready var camera: Camera3D = $Camera3D
+## Horizontal extent used when the screen is taller than wide (phones in portrait).
+@export var portrait_width: float = 26.0
+
+var _base_size: float = 22.0
 
 
 func _ready() -> void:
 	rotation = Vector3(deg_to_rad(pitch_degrees), deg_to_rad(yaw_degrees), 0.0)
+	_base_size = camera.size
 
 
 func _process(delta: float) -> void:
+	_fit_aspect()
 	if target == null:
 		return
 	var w: float = 1.0 - exp(-follow_speed * delta)
 	global_position = global_position.lerp(_goal(), w)
+
+
+## Landscape: fixed visible height. Portrait: fixed visible width, so phones still see the street.
+func _fit_aspect() -> void:
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	if vs.y > vs.x:
+		camera.keep_aspect = Camera3D.KEEP_WIDTH
+		camera.size = portrait_width
+	else:
+		camera.keep_aspect = Camera3D.KEEP_HEIGHT
+		camera.size = _base_size
 
 
 func set_target(new_target: Node3D, snap: bool = false) -> void:

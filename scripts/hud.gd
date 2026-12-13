@@ -12,6 +12,7 @@ var _play_label: Label
 var _date_label: Label
 var _time_label: Label
 var _t: float = 0.0
+var _root: Control
 
 
 func _ready() -> void:
@@ -24,6 +25,7 @@ func _ready() -> void:
 	var small := _settings(font, 15, Color(0.92, 0.92, 0.88, 0.85))
 
 	var root := _full_rect(self)
+	_root = root
 	_overlay = _full_rect(root)
 
 	_rec_label = _label(_overlay, "● REC", red, Vector2(0, 0), Vector2(40, 28), 260.0, HORIZONTAL_ALIGNMENT_LEFT)
@@ -38,6 +40,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_fit_portrait()
 	_rec_label.visible = fmod(_t, 1.0) < 0.6
 	var total: int = START_SECONDS + int(_t)
 	var h: int = floori(total / 3600.0)
@@ -47,6 +50,20 @@ func _process(delta: float) -> void:
 	# Slight flicker + occasional horizontal jump.
 	_overlay.modulate.a = randf_range(0.82, 1.0)
 	_overlay.position.x = randf_range(-3.0, 3.0) if randf() < 0.04 else 0.0
+
+
+## Portrait phones get a very tall virtual canvas; scale the HUD up so text stays readable.
+func _fit_portrait() -> void:
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var s: float = 1.8 if vs.y > vs.x else 1.0
+	scale = Vector2(s, s)
+	_root.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_root.position = Vector2.ZERO
+	_root.size = vs / s
+
+
+func set_hint(text: String) -> void:
+	_hint_label.text = text
 
 
 func set_kills(count: int) -> void:

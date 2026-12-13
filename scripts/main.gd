@@ -7,6 +7,7 @@ const Player := preload("res://scripts/player.gd")
 const Dummy := preload("res://scripts/dummy.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Car := preload("res://scripts/car.gd")
+const TouchControls := preload("res://scripts/touch_controls.gd")
 
 const ENTER_DISTANCE: float = 4.5
 const SOLID_MASK: int = 1 | 4 | 8
@@ -49,6 +50,7 @@ func _ready() -> void:
 	car.rotation.y = -PI * 0.5  # nose pointing +X along street A
 	add_child(car)
 	camera_rig.set_target(player, true)
+	_add_touch_controls()
 	hud.set_kills(kills)
 
 
@@ -90,6 +92,21 @@ func _exit_spot() -> Vector3:
 		if space.intersect_point(q).is_empty():
 			return p
 	return car.global_position + Vector3(0.0, 0.0, 3.2)
+
+
+func _add_touch_controls() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 110  # above the VHS filter so the controls stay crisp
+	add_child(layer)
+	var touch: TouchControls = TouchControls.new()
+	touch.player = player
+	touch.touch_detected.connect(_on_touch_detected)
+	layer.add_child(touch)
+
+
+func _on_touch_detected() -> void:
+	player.touch_mode = true
+	hud.set_hint("LEFT: move / drive   RIGHT: aim + fire   CAR: enter / exit")
 
 
 func _spawn_dummies() -> void:
