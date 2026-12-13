@@ -52,6 +52,15 @@ jobs:
           ~/godot/godot --headless --path . --export-release "Web" build/web/index.html
           test -f build/web/index.wasm
 
+      # GitHub Pages lets browsers cache files for 10 minutes. Give the game data a
+      # per-commit name so a fresh index.html never loads a stale index.pck.
+      - name: Cache-bust game pack
+        run: |
+          PCK="index-${GITHUB_SHA::8}.pck"
+          mv build/web/index.pck "build/web/$PCK"
+          sed -i "s/\"fileSizes\":{\"index.pck\"/\"mainPack\":\"$PCK\",\"fileSizes\":{\"$PCK\"/" build/web/index.html
+          grep -q "\"mainPack\":\"$PCK\"" build/web/index.html
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
