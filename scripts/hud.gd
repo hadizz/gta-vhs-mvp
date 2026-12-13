@@ -55,7 +55,7 @@ func _ready() -> void:
 	_top_root.add_child(_hearts_view)
 	_ammo_label = _label(_top_root, "NO GUN", small, Vector2(0, 0), Vector2(40, 136), 420.0, HORIZONTAL_ALIGNMENT_LEFT)
 
-	_name_label = _label(_top_root, "", small, Vector2(1, 0), Vector2(-440, 72), 400.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	_name_label = _label(_top_root, "", small, Vector2(1, 0), Vector2(-440, 136), 400.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	_kills_label = _label(_top_root, "KILLS 00", big, Vector2(1, 1), Vector2(-340, -74), 300.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	_hint_label = _label(_top_root, "W/S walk to mouse · mouse aim · click shoot · F car · F1 VHS · R restart",
 		small, Vector2(0.5, 0), Vector2(-450, 70), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
@@ -116,7 +116,7 @@ func set_hint(text: String) -> void:
 	_hint_label.text = text
 
 
-## Your name, top right under PLAY.
+## Your name, top right (below PLAY and the hint line, so they never overlap).
 func set_player_name(text: String) -> void:
 	_name_label.text = text
 
