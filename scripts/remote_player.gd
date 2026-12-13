@@ -45,7 +45,6 @@ func _ready() -> void:
 	_avatar = Avatar.new()
 	_avatar.shirt_color = Avatar.SLOT_COLORS[slot % Avatar.SLOT_COLORS.size()]
 	add_child(_avatar)
-	_avatar.set_name_tag(player_name)
 	# Three little hearts floating above the head.
 	_heart_root = Node3D.new()
 	_heart_root.position.y = 2.55

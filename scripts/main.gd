@@ -116,7 +116,7 @@ func _start_game() -> void:
 	player.fired.connect(_on_player_fired)
 	player.dry_fire.connect(_on_dry_fire)
 	add_child(player)
-	player.set_name_tag(Net.my_name)
+	hud.set_player_name(Net.my_name)
 	if not Net.is_online():
 		pickups.start_local()
 	camera_rig.set_target(player, true)
