@@ -22,6 +22,18 @@ const Util := preload("res://scripts/mesh_util.gd")
 const WHEEL_RADIUS: float = 0.4
 
 var driving: bool = false
+## Online: id of the player driving this car ("" = nobody). When someone else drives it,
+## `remote` is true and the car just follows their network updates.
+var owner_id: String = ""
+var remote: bool = false
+## Set once the local player has driven it; that player re-sends its position to late joiners.
+var moved_by_me: bool = false
+
+const NET_SMOOTHING: float = 12.0
+var _net_pos: Vector3 = Vector3.ZERO
+var _net_yaw: float = 0.0
+var _net_speed: float = 0.0
+var _net_steer: float = 0.0
 
 var _steer: float = 0.0
 var _front_pivots: Array[Node3D] = []
@@ -72,6 +84,9 @@ func _add_wheel(pos: Vector3, front: bool) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if remote:
+		_follow_network(delta)
+		return
 	var throttle: float = 0.0
 	var steer_in: float = 0.0
 	if driving:
@@ -138,10 +153,64 @@ func _run_over_dummies() -> void:
 	if speed < runover_speed:
 		return
 	var inv: Transform3D = global_transform.affine_inverse()
-	for n: Node in get_tree().get_nodes_in_group("dummy"):
+	for n: Node in get_tree().get_nodes_in_group("hittable"):
 		var d := n as Node3D
 		if d == null or not d.has_method("hit"):
 			continue
 		var local: Vector3 = inv * d.global_position
 		if absf(local.x) < 1.4 and absf(local.z) < 2.6:
-			d.call("hit", velocity.normalized())
+			d.call("hit_by_car" if d.has_method("hit_by_car") else "hit", velocity.normalized())
+
+
+# --- Network ------------------------------------------------------------
+
+## Forward speed along the nose, for the network packet (wheel spin on other screens).
+func forward_speed() -> float:
+	return velocity.dot(-global_basis.z)
+
+
+func steer_amount() -> float:
+	return _steer
+
+
+## Latest state from the remote driver.
+func apply_remote(x: float, z: float, yaw: float, speed: float, steer: float) -> void:
+	_net_pos = Vector3(x, 0.0, z)
+	_net_yaw = yaw
+	_net_speed = speed
+	_net_steer = steer
+
+
+func set_remote(on: bool) -> void:
+	if on == remote:
+		return
+	remote = on
+	velocity = Vector3.ZERO
+	if not on:
+		# Driver got out: park exactly where they last reported.
+		global_position = _net_pos
+		rotation.y = _net_yaw
+	_net_pos = global_position
+	_net_yaw = rotation.y
+	_net_speed = 0.0
+	_net_steer = 0.0
+
+
+## Hard placement (late-join snapshot or respawned car).
+func place(x: float, z: float, yaw: float) -> void:
+	global_position = Vector3(x, 0.0, z)
+	rotation.y = yaw
+	velocity = Vector3.ZERO
+	_net_pos = global_position
+	_net_yaw = yaw
+
+
+func _follow_network(delta: float) -> void:
+	var w: float = 1.0 - exp(-NET_SMOOTHING * delta)
+	if global_position.distance_to(_net_pos) > 10.0:
+		global_position = _net_pos
+	else:
+		global_position = global_position.lerp(_net_pos, w)
+	rotation.y = lerp_angle(rotation.y, _net_yaw, w)
+	_steer = _net_steer
+	_animate_wheels(_net_speed, delta)

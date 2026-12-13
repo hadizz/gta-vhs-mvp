@@ -1,0 +1,479 @@
+// Relay + analytics for GTA VHS MVP (Cloudflare Worker).
+//
+//   GET  /play        WebSocket. Auto-joins one of the public rooms (fills room 1 first).
+//   GET  /status      Players per room, for the game's start menu.
+//   POST /beat        Game check-in every 30 s (anonymous). Stored in D1 for analytics.
+//   GET  /admin       Admin page (live players + daily stats).
+//   GET  /admin/api   Stats JSON.
+//   cron */5 min      Records the live player count (peaks, 24 h chart).
+//
+// Admin login: when ACCESS_TEAM and ACCESS_AUD are set, /admin is meant to sit behind a
+// Cloudflare Access application, and the Worker also verifies Access's signed login token.
+// Without them (local dev), /admin/api takes "Authorization: Bearer <ADMIN_TOKEN>".
+//
+// Rooms are Durable Objects. Each forwards a player's messages to the others in the
+// room, hands out player slots, decides who gets a car when two players try at once,
+// and spawns gun / med kit pickups at random spots (and decides who grabbed one first).
+
+import { ADMIN_HTML } from "./admin.js";
+
+const ROOMS = ["1", "2"];
+const MAX_PLAYERS = 8;
+const MAX_MESSAGE_BYTES = 1024;
+const LIVE_WINDOW_MS = 75_000; // a player counts as "playing now" if seen in the last 75 s
+const ID = /^[a-f0-9-]{8,36}$/;
+const MODES = new Set(["solo", "online"]);
+const DEVICES = new Set(["desktop", "web-desktop", "web-mobile"]);
+const COUNTERS = ["shots", "kills", "dummy_kills", "deaths", "guns", "meds", "cars"];
+
+// Pickups. Spot indexes map to positions in the game (scripts/pickups.gd, SPOTS).
+const SPOT_COUNT = 32;
+const MAX_GUNS = 3;
+const MAX_MEDS = 2;
+const SPAWN_EVERY_MS = 6000;
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
+  });
+}
+
+function roomStub(env, name) {
+  return env.ROOMS.get(env.ROOMS.idFromName("public-" + name));
+}
+
+async function roomCounts(env) {
+  const counts = await Promise.all(
+    ROOMS.map(async (name) => {
+      const res = await roomStub(env, name).fetch("https://room/count");
+      return (await res.json()).players;
+    }),
+  );
+  return Object.fromEntries(ROOMS.map((name, i) => [name, counts[i]]));
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+
+    if (path === "/play") {
+      if (request.headers.get("Upgrade") !== "websocket") {
+        return new Response("Expected a WebSocket upgrade", { status: 426 });
+      }
+      // Fill the fullest room that still has space, so players end up together.
+      const counts = await roomCounts(env);
+      const open = ROOMS.filter((r) => counts[r] < MAX_PLAYERS).sort((a, b) => counts[b] - counts[a]);
+      const name = open.length > 0 ? open[0] : ROOMS[0]; // all full: that room answers "full"
+      const forwarded = new Request(`https://room/ws?room=${name}`, request);
+      return roomStub(env, name).fetch(forwarded);
+    }
+
+    if (path === "/status") {
+      return json({ rooms: await roomCounts(env), max: MAX_PLAYERS });
+    }
+
+    if (path === "/beat" && request.method === "POST") {
+      return beat(request, env);
+    }
+
+    if (path === "/admin") {
+      if (accessMode(env) && !(await accessUser(request, env))) {
+        return new Response("Sign in through Cloudflare Access to open this page.", { status: 403 });
+      }
+      return new Response(ADMIN_HTML, {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+
+    if (path === "/admin/api") {
+      let who = null;
+      if (accessMode(env)) {
+        who = await accessUser(request, env);
+        if (!who) return json({ error: "unauthorized", mode: "access" }, 401);
+      } else {
+        const auth = request.headers.get("Authorization") || "";
+        if (!env.ADMIN_TOKEN || !timingSafeEqual(auth, `Bearer ${env.ADMIN_TOKEN}`)) {
+          return json({ error: "unauthorized", mode: "token" }, 401);
+        }
+      }
+      const tz = clampInt(url.searchParams.get("tz"), -840, 840, 0); // minutes east of UTC
+      return json({ ...(await stats(env, tz)), signedInAs: who });
+    }
+
+    return new Response("GTA VHS relay", { status: 200, headers: CORS });
+  },
+
+  async scheduled(controller, env) {
+    const now = Date.now();
+    const live = await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE last_seen > ?1")
+      .bind(now - LIVE_WINDOW_MS)
+      .first();
+    const rooms = await roomCounts(env);
+    const online = Object.values(rooms).reduce((a, b) => a + b, 0);
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR REPLACE INTO snapshots (ts, live, online) VALUES (?1, ?2, ?3)").bind(now, live.n, online),
+      env.DB.prepare("DELETE FROM snapshots WHERE ts < ?1").bind(now - 90 * 86_400_000),
+    ]);
+  },
+};
+
+// --- Admin login (Cloudflare Access) ------------------------------------------
+
+function accessMode(env) {
+  return Boolean(env.ACCESS_TEAM && env.ACCESS_AUD);
+}
+
+let accessKeys = null; // { at, keys: Map<kid, CryptoKey> }
+
+async function accessKey(env, kid) {
+  if (!accessKeys || Date.now() - accessKeys.at > 3_600_000 || !accessKeys.keys.has(kid)) {
+    const res = await fetch(`https://${env.ACCESS_TEAM}.cloudflareaccess.com/cdn-cgi/access/certs`);
+    const { keys } = await res.json();
+    const map = new Map();
+    for (const jwk of keys) {
+      const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+      map.set(jwk.kid, key);
+    }
+    accessKeys = { at: Date.now(), keys: map };
+  }
+  return accessKeys.keys.get(kid);
+}
+
+function b64urlBytes(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+/** Email of the Cloudflare Access user, or null if the request carries no valid Access token. */
+async function accessUser(request, env) {
+  let token = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!token) {
+    const m = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)CF_Authorization=([^;]+)/);
+    token = m ? m[1] : null;
+  }
+  if (!token) return null;
+  try {
+    const [h, p, sig] = token.split(".");
+    const header = JSON.parse(new TextDecoder().decode(b64urlBytes(h)));
+    const payload = JSON.parse(new TextDecoder().decode(b64urlBytes(p)));
+    if (header.alg !== "RS256") return null;
+    const key = await accessKey(env, header.kid);
+    if (!key) return null;
+    const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlBytes(sig), new TextEncoder().encode(`${h}.${p}`));
+    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    const now = Date.now() / 1000;
+    if (!ok || !aud.includes(env.ACCESS_AUD) || payload.exp < now || payload.iss !== `https://${env.ACCESS_TEAM}.cloudflareaccess.com`) {
+      return null;
+    }
+    return payload.email || "access-user";
+  } catch {
+    return null;
+  }
+}
+
+// --- Analytics ---------------------------------------------------------------
+
+async function beat(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false }, 400);
+  }
+  const sid = String(body.sid || "");
+  const pid = String(body.pid || "");
+  const mode = String(body.mode || "");
+  const device = String(body.device || "");
+  if (!ID.test(sid) || !ID.test(pid) || !MODES.has(mode) || !DEVICES.has(device)) {
+    return json({ ok: false }, 400);
+  }
+  const c = body.stats && typeof body.stats === "object" ? body.stats : {};
+  const counts = COUNTERS.map((k) => clampInt(c[k], 0, 100000, 0));
+  const country = String(request.cf?.country || "").slice(0, 2);
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO sessions (sid, pid, mode, device, started, last_seen, country,
+                           shots, kills, dummy_kills, deaths, guns, meds, cars)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+     ON CONFLICT(sid) DO UPDATE SET last_seen = ?5, mode = ?3,
+       shots = MAX(shots, ?7), kills = MAX(kills, ?8), dummy_kills = MAX(dummy_kills, ?9),
+       deaths = MAX(deaths, ?10), guns = MAX(guns, ?11), meds = MAX(meds, ?12), cars = MAX(cars, ?13)
+     WHERE sessions.pid = ?2 AND ?5 - sessions.last_seen < 600000`,
+  )
+    .bind(sid, pid, mode, device, now, country, ...counts)
+    .run();
+  return json({ ok: true });
+}
+
+async function stats(env, tzMinutes) {
+  const now = Date.now();
+  const offsetMs = tzMinutes * 60_000;
+  const since = now - 30 * 86_400_000;
+  const day = (col) => `date((${col} + ?1) / 1000, 'unixepoch')`;
+  const [live, liveByMode, daily, newPlayers, peaks, hourly, countries, devices, allTime, rooms] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE last_seen > ?1").bind(now - LIVE_WINDOW_MS).first(),
+    env.DB.prepare("SELECT mode, device, COUNT(*) AS n FROM sessions WHERE last_seen > ?1 GROUP BY mode, device")
+      .bind(now - LIVE_WINDOW_MS).all(),
+    env.DB.prepare(
+      `SELECT ${day("started")} AS day,
+              COUNT(DISTINCT pid) AS players,
+              COUNT(*) AS sessions,
+              SUM(last_seen - started) AS total_ms,
+              MAX(last_seen - started) AS longest_ms,
+              SUM(CASE WHEN mode = 'online' THEN 1 ELSE 0 END) AS online_sessions,
+              COUNT(DISTINCT CASE WHEN device = 'web-mobile' THEN pid END) AS mobile_players,
+              SUM(shots) AS shots, SUM(kills) AS kills, SUM(dummy_kills) AS dummy_kills,
+              SUM(deaths) AS deaths, SUM(guns) AS guns, SUM(meds) AS meds, SUM(cars) AS cars
+       FROM sessions WHERE started > ?2 GROUP BY day ORDER BY day DESC`,
+    ).bind(offsetMs, since).all(),
+    env.DB.prepare(
+      `SELECT ${day("first")} AS day, COUNT(*) AS n
+       FROM (SELECT pid, MIN(started) AS first FROM sessions GROUP BY pid)
+       WHERE first > ?2 GROUP BY day`,
+    ).bind(offsetMs, since).all(),
+    env.DB.prepare(`SELECT ${day("ts")} AS day, MAX(live) AS peak FROM snapshots WHERE ts > ?2 GROUP BY day`)
+      .bind(offsetMs, since).all(),
+    env.DB.prepare(
+      `SELECT CAST((ts - ?1) / 3600000 AS INTEGER) AS hour, MAX(live) AS live, MAX(online) AS online
+       FROM snapshots WHERE ts > ?1 GROUP BY hour ORDER BY hour`,
+    ).bind(now - 24 * 3_600_000).all(),
+    env.DB.prepare(
+      `SELECT country, COUNT(DISTINCT pid) AS players, SUM(last_seen - started) AS total_ms
+       FROM sessions WHERE started > ?1 GROUP BY country ORDER BY players DESC, total_ms DESC LIMIT 12`,
+    ).bind(since).all(),
+    env.DB.prepare(
+      `SELECT device, COUNT(DISTINCT pid) AS players, SUM(last_seen - started) AS total_ms
+       FROM sessions WHERE started > ?1 GROUP BY device ORDER BY players DESC`,
+    ).bind(since).all(),
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT pid) AS players, COUNT(*) AS sessions, SUM(last_seen - started) AS total_ms,
+              SUM(kills) AS kills, SUM(shots) AS shots FROM sessions`,
+    ).first(),
+    roomCounts(env),
+  ]);
+  const newByDay = Object.fromEntries(newPlayers.results.map((r) => [r.day, r.n]));
+  const peakByDay = Object.fromEntries(peaks.results.map((r) => [r.day, r.peak]));
+  const days = daily.results.map((d) => ({
+    ...d,
+    new_players: newByDay[d.day] || 0,
+    peak: peakByDay[d.day] || 0,
+  }));
+  // Fill the 24 hourly buckets (oldest first) so the chart has no gaps.
+  const hours = Array.from({ length: 24 }, (_, i) => ({ live: 0, online: 0, at: now - (24 - i) * 3_600_000 }));
+  for (const h of hourly.results) {
+    if (h.hour >= 0 && h.hour < 24) hours[h.hour] = { ...hours[h.hour], live: h.live, online: h.online };
+  }
+  return {
+    now,
+    live: live.n,
+    liveBreakdown: liveByMode.results,
+    rooms,
+    maxPlayers: MAX_PLAYERS,
+    daily: days,
+    hours,
+    countries: countries.results,
+    devices: devices.results,
+    allTime,
+  };
+}
+
+function clampInt(v, lo, hi, dflt) {
+  const n = Number.parseInt(v ?? "", 10);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+function timingSafeEqual(a, b) {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ea.length; i++) diff |= ea[i] ^ eb[i];
+  return diff === 0;
+}
+
+// --- Rooms -------------------------------------------------------------------
+
+export class Room {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+  }
+
+  // Pickups live in storage so they survive the object sleeping between messages.
+  async items() {
+    return (await this.ctx.storage.get("items")) || [];
+  }
+
+  async spawnItem(items, type) {
+    const used = new Set(items.map((i) => i.spot));
+    const free = [];
+    for (let i = 0; i < SPOT_COUNT; i++) if (!used.has(i)) free.push(i);
+    if (free.length === 0) return null;
+    const id = ((await this.ctx.storage.get("nextItem")) || 1);
+    await this.ctx.storage.put("nextItem", id + 1);
+    const item = { id, type, spot: free[Math.floor(Math.random() * free.length)] };
+    items.push(item);
+    return item;
+  }
+
+  /** Top the map up to MAX_GUNS / MAX_MEDS, one item per call (seed = fill completely). */
+  async restock(seed) {
+    const items = await this.items();
+    const added = [];
+    for (;;) {
+      const guns = items.filter((i) => i.type === "gun").length;
+      const meds = items.filter((i) => i.type === "med").length;
+      const type = guns < MAX_GUNS ? "gun" : meds < MAX_MEDS ? "med" : null;
+      if (!type) break;
+      const item = await this.spawnItem(items, type);
+      if (!item) break;
+      added.push(item);
+      if (!seed) break;
+    }
+    await this.ctx.storage.put("items", items);
+    return added;
+  }
+
+  async alarm() {
+    if (this.players().length === 0) {
+      await this.ctx.storage.put("items", []); // empty room: start fresh next time
+      return;
+    }
+    for (const item of await this.restock(false)) this.broadcast({ t: "item_add", item });
+    await this.ctx.storage.setAlarm(Date.now() + SPAWN_EVERY_MS);
+  }
+
+  players() {
+    return this.ctx.getWebSockets().filter((ws) => !this.info(ws).gone);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/count") {
+      return Response.json({ players: this.players().length });
+    }
+    const room = url.searchParams.get("room") || "?";
+    const sockets = this.players();
+    const used = new Set(sockets.map((ws) => this.info(ws).slot));
+    let slot = -1;
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      if (!used.has(i)) { slot = i; break; }
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    if (slot === -1) {
+      server.accept();
+      server.send(JSON.stringify({ t: "full" }));
+      server.close(4000, "Room full");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    const id = crypto.randomUUID().slice(0, 8);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ id, slot, car: -1 });
+
+    if (sockets.length === 0) {
+      await this.ctx.storage.put("items", []);
+      await this.restock(true);
+    }
+    if ((await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + SPAWN_EVERY_MS);
+    }
+    const peers = sockets.map((ws) => {
+      const p = this.info(ws);
+      return { id: p.id, slot: p.slot, car: p.car };
+    });
+    const items = await this.items();
+    server.send(JSON.stringify({ t: "welcome", id, slot, room, max: MAX_PLAYERS, peers, items }));
+    this.broadcast({ t: "join", id, slot }, server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, data) {
+    if (typeof data !== "string" || data.length > MAX_MESSAGE_BYTES) return;
+    let msg;
+    try {
+      msg = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (msg === null || typeof msg !== "object" || typeof msg.t !== "string") return;
+    if (msg.t === "p") return; // keep-alive ping
+    const me = this.info(ws);
+
+    if (msg.t === "claim") {
+      const car = Number(msg.car);
+      if (!Number.isInteger(car) || car < 0 || car > 15) return;
+      const taken = this.players().some((o) => o !== ws && this.info(o).car === car);
+      if (taken || me.car !== -1) {
+        ws.send(JSON.stringify({ t: "deny", car }));
+        return;
+      }
+      me.car = car;
+      ws.serializeAttachment(me);
+      this.broadcast({ t: "car_owner", car, owner: me.id });
+      return;
+    }
+    if (msg.t === "take") {
+      const items = await this.items();
+      const idx = items.findIndex((i) => i.id === Number(msg.id));
+      if (idx === -1) return; // someone else was faster
+      const [item] = items.splice(idx, 1);
+      await this.ctx.storage.put("items", items);
+      this.broadcast({ t: "item_taken", id: item.id, type: item.type, by: me.id });
+      return;
+    }
+    if (msg.t === "release") {
+      if (me.car === -1) return;
+      const car = me.car;
+      me.car = -1;
+      ws.serializeAttachment(me);
+      this.broadcast({ t: "car_owner", car, owner: "" });
+      return;
+    }
+
+    msg.from = me.id;
+    this.broadcast(msg, ws);
+  }
+
+  async webSocketClose(ws) {
+    this.leave(ws);
+  }
+
+  async webSocketError(ws) {
+    this.leave(ws);
+  }
+
+  leave(ws) {
+    const me = this.info(ws);
+    if (me.gone) return;
+    me.gone = true;
+    ws.serializeAttachment(me);
+    if (me.car !== -1) this.broadcast({ t: "car_owner", car: me.car, owner: "" }, ws);
+    this.broadcast({ t: "leave", id: me.id }, ws);
+    try { ws.close(1000, "bye"); } catch {}
+  }
+
+  info(ws) {
+    return ws.deserializeAttachment() || { id: "", slot: -1, car: -1 };
+  }
+
+  broadcast(msg, except) {
+    const text = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except || this.info(ws).gone) continue;
+      try { ws.send(text); } catch {}
+    }
+  }
+}

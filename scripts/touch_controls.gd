@@ -72,6 +72,12 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+## Show the controls now (e.g. the start menu was already used with a finger).
+func activate() -> void:
+	if not _active:
+		_activate()
+
+
 func _activate() -> void:
 	_active = true
 	visible = true

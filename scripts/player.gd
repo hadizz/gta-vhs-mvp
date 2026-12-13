@@ -1,28 +1,38 @@
 extends CharacterBody3D
-## On-foot player: camera-relative WASD movement, mouse aim, hitscan pistol.
+## On-foot player: camera-relative WASD movement, mouse or touch aim, hitscan pistol.
+## Starts unarmed with 3 hearts: loot a gun (20 bullets) to shoot, med kits heal a heart.
+## Online, other players can hurt you; main.gd decides when you die and where you respawn.
 
-const Util := preload("res://scripts/mesh_util.gd")
+signal fired(from: Vector3, end: Vector3)
+## Tried to shoot without a gun (throttled), so the HUD can say "find a gun".
+signal dry_fire
+
+const Avatar := preload("res://scripts/avatar.gd")
 const CameraRig := preload("res://scripts/camera_rig.gd")
 
 const MOVE_SPEED: float = 7.0
 const SHOOT_COOLDOWN: float = 0.25
 const SHOOT_RANGE: float = 60.0
-const TRACER_TIME: float = 0.05
-## Layers: 1 world, 2 player, 3 car (value 4), 4 dummies (value 8).
-const SHOT_MASK: int = 1 | 4 | 8
+const SPAWN_PROTECTION: float = 1.5
+const MAX_HEARTS: int = 3
+const GUN_AMMO: int = 20
+## Layers: 1 world, 2 player, 3 car (4), 4 dummies (8), 5 remote players (16).
+const SHOT_MASK: int = 1 | 4 | 8 | 16
 
 var camera_rig: CameraRig
 ## Touch mode: aim comes from the on-screen stick (aim_input, screen space, y down)
 ## instead of the mouse; with no aim input the player faces where it walks.
 var touch_mode: bool = false
 var aim_input: Vector2 = Vector2.ZERO
+var shirt_color: Color = Avatar.SLOT_COLORS[0]
+var hearts: int = MAX_HEARTS
+var ammo: int = 0
 
-var _visual: Node3D
-var _muzzle: Marker3D
-var _flash: OmniLight3D
-var _flash_mesh: MeshInstance3D
+var _avatar: Avatar
 var _aim_point: Vector3 = Vector3.ZERO
 var _cooldown: float = 0.0
+var _down: bool = false
+var _protect: float = 0.0
 
 
 func _ready() -> void:
@@ -36,33 +46,16 @@ func _ready() -> void:
 	shape.shape = cap
 	shape.position.y = 0.9
 	add_child(shape)
-	_build_visual()
-
-
-func _build_visual() -> void:
-	_visual = Node3D.new()
-	add_child(_visual)
-	Util.box(_visual, Vector3(0.6, 0.7, 0.35), Vector3(0.0, 0.35, 0.0), Color(0.20, 0.22, 0.30))
-	Util.box(_visual, Vector3(0.75, 0.8, 0.42), Vector3(0.0, 1.1, 0.0), Color(0.80, 0.42, 0.55))
-	Util.box(_visual, Vector3(0.42, 0.42, 0.42), Vector3(0.0, 1.73, 0.0), Color(0.86, 0.68, 0.52))
-	Util.box(_visual, Vector3(0.44, 0.12, 0.44), Vector3(0.0, 1.96, 0.02), Color(0.15, 0.12, 0.10))
-	# Arm + pistol on the right hand side, pointing forward (-Z).
-	Util.box(_visual, Vector3(0.16, 0.16, 0.5), Vector3(0.32, 1.2, -0.3), Color(0.80, 0.42, 0.55))
-	Util.box(_visual, Vector3(0.12, 0.16, 0.42), Vector3(0.32, 1.24, -0.68), Color(0.12, 0.12, 0.13))
-	_muzzle = Marker3D.new()
-	_muzzle.position = Vector3(0.32, 1.26, -0.95)
-	_visual.add_child(_muzzle)
-	_flash = OmniLight3D.new()
-	_flash.light_color = Color(1.0, 0.8, 0.45)
-	_flash.omni_range = 5.0
-	_flash.light_energy = 0.0
-	_muzzle.add_child(_flash)
-	_flash_mesh = Util.box(_muzzle, Vector3(0.25, 0.25, 0.25), Vector3.ZERO, Color(1.0, 0.85, 0.4), 6.0)
-	_flash_mesh.visible = false
+	_avatar = Avatar.new()
+	_avatar.shirt_color = shirt_color
+	add_child(_avatar)
 
 
 func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
+	_protect = maxf(_protect - delta, 0.0)
+	if _down:
+		return
 	var input: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir: Vector3 = camera_rig.ground_right() * input.x - camera_rig.ground_forward() * input.y
 	velocity = dir * MOVE_SPEED
@@ -70,7 +63,56 @@ func _physics_process(delta: float) -> void:
 	global_position.y = 0.0
 	_aim()
 	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		_shoot()
+		if ammo > 0:
+			_shoot()
+		else:
+			_cooldown = 1.0
+			dry_fire.emit()
+
+
+func yaw() -> float:
+	return _avatar.rotation.y
+
+
+func is_down() -> bool:
+	return _down
+
+
+## True when a hit should count: standing, visible (not in a car) and not just respawned.
+func can_be_hit() -> bool:
+	return not _down and visible and _protect <= 0.0
+
+
+func give_gun() -> void:
+	ammo = GUN_AMMO
+	_avatar.set_armed(true)
+
+
+func heal() -> void:
+	hearts = mini(hearts + 1, MAX_HEARTS)
+
+
+## Lose hearts. Returns true when this took the last heart (main.gd then knocks us down).
+func take_damage(amount: int) -> bool:
+	hearts = maxi(hearts - amount, 0)
+	_avatar.hurt()
+	return hearts == 0
+
+
+func knock_down(dir: Vector3) -> void:
+	_down = true
+	velocity = Vector3.ZERO
+	_avatar.set_down(true, dir)
+
+
+func respawn(pos: Vector3) -> void:
+	global_position = pos
+	_down = false
+	_protect = SPAWN_PROTECTION
+	hearts = MAX_HEARTS
+	ammo = 0
+	_avatar.set_down(false)
+	_avatar.set_armed(false)
 
 
 ## Raycast from the camera through the mouse onto the ground plane (y = 0).
@@ -89,7 +131,7 @@ func _aim() -> void:
 	var to: Vector3 = _aim_point - global_position
 	to.y = 0.0
 	if to.length() > 0.3:
-		_visual.rotation.y = atan2(-to.x, -to.z)
+		_avatar.rotation.y = atan2(-to.x, -to.z)
 
 
 func _touch_aim() -> void:
@@ -103,13 +145,16 @@ func _touch_aim() -> void:
 		return
 	dir = dir.normalized()
 	_aim_point = global_position + dir * 10.0
-	_visual.rotation.y = atan2(-dir.x, -dir.z)
+	_avatar.rotation.y = atan2(-dir.x, -dir.z)
 
 
 func _shoot() -> void:
 	_cooldown = SHOOT_COOLDOWN
-	var from: Vector3 = _muzzle.global_position
-	var facing: Vector3 = -_visual.global_basis.z
+	ammo -= 1
+	if ammo <= 0:
+		_avatar.set_armed(false)
+	var from: Vector3 = _avatar.muzzle.global_position
+	var facing: Vector3 = -_avatar.global_basis.z
 	var dir: Vector3 = _aim_point - from
 	dir.y = 0.0
 	# Aim at the cursor unless it's behind/too close to the muzzle.
@@ -126,39 +171,6 @@ func _shoot() -> void:
 		var collider: Object = result["collider"]
 		if collider != null and collider.has_method("hit"):
 			collider.call("hit", dir)
-	_spawn_tracer(from, end)
-	_muzzle_flash()
-
-
-func _spawn_tracer(from: Vector3, end: Vector3) -> void:
-	var length: float = from.distance_to(end)
-	if length < 0.05:
-		return
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(1.0, 0.92, 0.55, 1.0)
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.06, 0.06, length)
-	mesh.material = m
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = mesh
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	get_parent().add_child(tracer)
-	tracer.global_position = (from + end) * 0.5
-	tracer.look_at(end, Vector3.UP)
-	var tw: Tween = tracer.create_tween()
-	tw.tween_property(m, "albedo_color:a", 0.0, TRACER_TIME)
-	tw.tween_callback(tracer.queue_free)
-
-
-func _muzzle_flash() -> void:
-	_flash.light_energy = 6.0
-	_flash_mesh.visible = true
-	var tw: Tween = create_tween()
-	tw.tween_property(_flash, "light_energy", 0.0, 0.06)
-	tw.parallel().tween_callback(_hide_flash_mesh).set_delay(0.04)
-
-
-func _hide_flash_mesh() -> void:
-	_flash_mesh.visible = false
+	Avatar.spawn_tracer(get_parent(), from, end)
+	_avatar.flash()
+	fired.emit(from, end)

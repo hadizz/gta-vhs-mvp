@@ -1,7 +1,7 @@
 extends StaticBody3D
 ## Target dummy: flashes red when hit, tips over, respawns after a delay.
 
-signal killed
+signal killed(dir: Vector3)
 
 const Util := preload("res://scripts/mesh_util.gd")
 
@@ -18,6 +18,7 @@ var _down: bool = false
 
 func _ready() -> void:
 	add_to_group("dummy")
+	add_to_group("hittable")
 	collision_layer = 8
 	collision_mask = 0
 	var shape := CollisionShape3D.new()
@@ -50,9 +51,19 @@ func is_down() -> bool:
 func hit(dir: Vector3) -> void:
 	if _down:
 		return
+	_knock(dir)
+	killed.emit(dir)
+
+
+## Same as hit, but for hits that happened on another player's screen (no kill credit).
+func hit_silent(dir: Vector3) -> void:
+	if not _down:
+		_knock(dir)
+
+
+func _knock(dir: Vector3) -> void:
 	_down = true
 	collision_layer = 0
-	killed.emit()
 
 	for m: StandardMaterial3D in _mats:
 		m.albedo_color = HIT_COLOR

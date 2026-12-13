@@ -1,0 +1,21 @@
+name = "gta-vhs-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+# Analytics database (Cloudflare D1).
+[[d1_databases]]
+binding = "DB"
+database_name = "gta-vhs-analytics"
+database_id = "56b46c1c-e079-41cb-8e50-0782d12431a0"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/5 * * * *"]

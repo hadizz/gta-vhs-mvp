@@ -22,13 +22,112 @@ Headless sanity check (should print nothing but the engine banner):
 /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --quit
 ```
 
+## Multiplayer (online, 2 rooms × 8 players)
+
+The start menu has **Play online** and **Play solo**, and shows how many players are in each room.
+
+- **Play online** puts you in a public room. It fills room 1 first, then room 2, so players end up together.
+- Everyone sees each other walk, drive and shoot.
+- **Hearts:** every player has 3. A bullet takes 1, and getting run over by a car takes all 3. At 0 hearts you are "WASTED" and respawn after 3 seconds with full hearts, no gun, and a short spawn protection. Each player's hearts float above their head.
+- Knocking down a player or a dummy counts as a kill.
+- There are 8 cars, and only one player can drive a car at a time.
+- In online mode **R** respawns you instead of reloading the world.
+
+How it works: `relay/` is a Cloudflare Worker. Each room is a Durable Object that forwards messages between its players, gives out player slots, and decides who gets a car when two players try to enter it. Each game is in charge of its own player and the car it drives, and sends its state 12 times a second. When a bullet hits another player, the shooter's game asks the victim's game to fall over.
+
+## Guns and med kits
+
+- Everyone starts **unarmed**. Pick up a gun from the street to get a pistol with **20 bullets**. When it's empty you're unarmed again.
+- A **med kit** gives back 1 heart. You only pick one up when you're missing a heart.
+- Pickups float above a glowing ring: yellow for guns, green for med kits.
+- They appear at random spots on the streets and sidewalks. There are up to 3 guns and 2 med kits at a time, and a new one spawns every 6 seconds until the map is full again.
+- **Online,** the room server spawns pickups and decides who grabbed one first, so everyone sees the same items. **Solo,** the game spawns them itself with the same rules.
+- Spots: `SPOTS` in `scripts/pickups.gd`, which must match `SPOT_COUNT` in the relay.
+
+## Analytics and admin panel
+
+Every running game, solo or online, checks in with the relay when it starts and every 30 seconds after that.
+
+A check-in is anonymous. It contains:
+- a random player id kept on the device
+- a random session id
+- solo or online
+- the device type: desktop, web-desktop or web-mobile
+- this session's counters: shots, players wasted, dummies wasted, deaths, guns and med kits picked up, car rides
+
+The relay adds the country from Cloudflare and stores everything in a Cloudflare D1 database (`relay/migrations/`). A cron job saves the number of live players every 5 minutes, for the peaks and the 24-hour chart.
+
+Open **`https://gta-vhs-relay.hadiz.workers.dev/admin`**. In production it sits behind **Cloudflare Access**, so you sign in with your own email and nobody else gets in (see "Admin login" below). It shows:
+
+- who is playing right now: solo, online, or on phone
+- how many players are in each room
+- today: players (new and returning), play time, average per player, and the peak number of players at once
+- all-time totals
+- a chart of players over the last 24 hours
+- today's gameplay: kills, deaths, shots, guns and med kits looted, car rides
+- a table of the last 30 days: players, new, returning, peak, sessions, play time, average per player, average session, longest session, online sessions, phone players, kills, deaths, shots
+- top countries and devices over the last 30 days
+
+Days are counted in your browser's time zone.
+
+Limits: play time is measured in 30-second steps. A tab left in the background for more than 5 minutes starts a new session. A "player" means one browser or device.
+
+| Piece | File |
+|---|---|
+| Relay, rooms, analytics API | `relay/src/index.js`, `relay/wrangler.toml` |
+| Admin page | `relay/src/admin.js` |
+| Connection and check-ins (autoload `Net`) | `scripts/net.gd` (`DEFAULT_RELAY` holds the server address) |
+| Start menu | `scripts/lobby.gd` |
+| Guns and med kits | `scripts/pickups.gd` |
+| Other players | `scripts/remote_player.gd`; shared look in `scripts/avatar.gd` |
+| Sync, PvP, car ownership | the "Online" section of `scripts/main.gd` |
+
+**Run locally.** The admin token is `ADMIN_TOKEN` in `relay/.dev.vars`.
+
+```bash
+cd relay && npm install
+npx wrangler d1 migrations apply gta-vhs-analytics --local
+npx wrangler dev --port 8787
+```
+
+Then:
+
+- Web: open `http://localhost:8060/?relay=ws://127.0.0.1:8787`.
+- Desktop: `Godot --path . -- --relay=ws://127.0.0.1:8787`.
+- Admin page: `http://127.0.0.1:8787/admin`.
+
+**Deploy.** This needs a free Cloudflare account and `npx wrangler login`.
+
+```bash
+cd relay
+npx wrangler d1 create gta-vhs-analytics      # paste the printed database_id into wrangler.toml
+npx wrangler d1 migrations apply gta-vhs-analytics --remote
+npx wrangler deploy
+```
+
+**Admin login (Cloudflare Access)**
+
+In the Cloudflare dashboard, go to **Zero Trust → Access → Applications → Add an application → Self-hosted**, then:
+
+1. Set **Domain** to `gta-vhs-relay.hadiz.workers.dev` and **Path** to `admin`.
+2. Add a policy: **Allow**, **Include → Emails →** your email address.
+3. Save. Copy the application's **AUD tag**, and note your **team name** (the `<team>` in `<team>.cloudflareaccess.com`).
+4. Tell the Worker both values, so it also checks the login itself:
+
+   ```bash
+   npx wrangler secret put ACCESS_TEAM   # the team name
+   npx wrangler secret put ACCESS_AUD    # the AUD tag
+   ```
+
+Once both are set, `/admin` only opens for someone who signed in through Access. Without them (local dev), `/admin/api` takes `Authorization: Bearer <ADMIN_TOKEN>` instead.
+
 ## Controls
 
 | Action | Keys |
 |---|---|
 | Move / drive | W A S D or arrow keys (on foot, movement follows screen directions) |
 | Aim | Mouse |
-| Shoot | Left click or Space (hold for auto-fire, 0.25 s cooldown) |
+| Shoot | Left click or Space (hold for auto-fire, 0.25 s cooldown). Needs a looted gun. |
 | Enter or exit car | F (stand near the car) |
 | Toggle VHS effect | F1 |
 | Restart | R |
@@ -84,6 +183,12 @@ scripts/camera_rig.gd   fixed 45°/45° orthographic follow camera
 scripts/dummy.gd        target: flash red, tip over, respawn after 4 s
 scripts/hud.gd          kills, hint, camcorder overlay
 scripts/touch_controls.gd  on-screen sticks and buttons for touch devices
+scripts/net.gd          autoload: relay connection and analytics check-ins
+scripts/lobby.gd        start menu (online / solo)
+scripts/remote_player.gd  other players, moved by network state
+scripts/avatar.gd       character look, gun, hurt flash, knock-down animation, tracers
+scripts/pickups.gd      guns and med kits (random spots, solo spawner, server-synced online)
+relay/                  Cloudflare Worker: room relay, analytics API, admin page
 scripts/mesh_util.gd    small helpers for primitive meshes and colliders (extra helper file)
 shaders/vhs.gdshader    the VHS post-process
 ```

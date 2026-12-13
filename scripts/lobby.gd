@@ -1,0 +1,162 @@
+extends CanvasLayer
+## Start menu: play online (auto-joins a public room with space) or play solo.
+## Shows how many players are in each room. Drawn above the VHS filter so it stays readable.
+
+signal start_game
+## Emitted the first time the menu is used with a finger, so touch controls can show at once.
+signal touch_used
+
+const STATUS_REFRESH: float = 5.0
+
+var _font: SystemFont
+var _root: Control
+var _status: Label
+var _rooms_label: Label
+var _online_btn: Button
+var _buttons: Array[Button] = []
+var _touched: bool = false
+var _refresh: float = 0.0
+
+
+func _ready() -> void:
+	layer = 106
+	_font = SystemFont.new()
+	_font.font_names = PackedStringArray(["Menlo", "Monaco", "Courier New", "monospace"])
+	_font.font_weight = 700
+
+	_root = Control.new()
+	add_child(_root)
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.03, 0.08, 0.72)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	_root.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	center.add_child(col)
+	col.add_child(_text("GTA  VHS", 56, Color(1.0, 0.85, 0.35)))
+	_rooms_label = _text("checking rooms...", 18, Color(0.85, 0.85, 0.8, 0.8))
+	col.add_child(_rooms_label)
+	_online_btn = _button("PLAY ONLINE", _on_online)
+	col.add_child(_online_btn)
+	col.add_child(_button("PLAY SOLO", _on_solo))
+	_status = _text("", 18, Color(1.0, 0.55, 0.45))
+	col.add_child(_status)
+
+	Net.joined_room.connect(_on_joined)
+	Net.connection_failed.connect(_on_failed)
+	Net.status_received.connect(_on_status)
+	Net.request_status()
+
+
+func _process(delta: float) -> void:
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var s: float = 1.8 if vs.y > vs.x else 1.0
+	scale = Vector2(s, s)
+	_root.position = Vector2.ZERO
+	_root.size = vs / s
+	_refresh += delta
+	if _refresh >= STATUS_REFRESH:
+		_refresh = 0.0
+		Net.request_status()
+
+
+## Mouse emulation from touch is off (so taps don't shoot), so route finger taps to buttons here.
+func _input(event: InputEvent) -> void:
+	var touch := event as InputEventScreenTouch
+	if touch == null:
+		return
+	if not _touched:
+		_touched = true
+		touch_used.emit()
+	get_viewport().set_input_as_handled()
+	if touch.pressed:
+		return
+	var pos: Vector2 = touch.position / scale
+	for b: Button in _buttons:
+		if b.is_visible_in_tree() and not b.disabled and b.get_global_rect().has_point(pos):
+			b.pressed.emit()
+			return
+
+
+func _on_online() -> void:
+	_status.text = "CONNECTING..."
+	_status.add_theme_color_override("font_color", Color(0.9, 0.9, 0.85))
+	_set_enabled(false)
+	Net.play_online()
+
+
+func _on_solo() -> void:
+	Net.leave()
+	Net.mode = Net.Mode.SOLO
+	_close()
+
+
+func _on_joined(_my_id: String, _slot: int, _peers: Array) -> void:
+	_close()
+
+
+func _on_failed(reason: String) -> void:
+	Net.mode = Net.Mode.NONE
+	_status.text = reason.to_upper()
+	_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	_set_enabled(true)
+
+
+func _on_status(rooms: Dictionary, max_players: int) -> void:
+	var parts: PackedStringArray = []
+	var total: int = 0
+	for key: Variant in rooms.keys():
+		var n: int = int(rooms[key])
+		total += n
+		parts.append("ROOM %s: %d/%d" % [str(key), n, max_players])
+	_rooms_label.text = "  ·  ".join(parts) if total > 0 else "nobody online yet. start a room!"
+
+
+func _close() -> void:
+	start_game.emit()
+	queue_free()
+
+
+func _set_enabled(on: bool) -> void:
+	for b: Button in _buttons:
+		b.disabled = not on
+
+
+func _text(t: String, size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", _font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+func _button(t: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.custom_minimum_size = Vector2(360, 60)
+	b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 26)
+	b.add_theme_stylebox_override("normal", _box(Color(1, 1, 1, 0.08)))
+	b.add_theme_stylebox_override("hover", _box(Color(1, 1, 1, 0.18)))
+	b.add_theme_stylebox_override("pressed", _box(Color(1, 0.85, 0.35, 0.3)))
+	b.add_theme_stylebox_override("disabled", _box(Color(1, 1, 1, 0.03)))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.pressed.connect(cb)
+	_buttons.append(b)
+	return b
+
+
+func _box(fill: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = Color(1, 1, 1, 0.6)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	return sb
