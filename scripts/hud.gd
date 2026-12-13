@@ -1,16 +1,12 @@
 extends CanvasLayer
-## Game HUD in two layers:
-## - this layer (under the VHS filter): the camcorder overlay (REC, PLAY, date, clock),
-##   which is meant to look like text burned into the tape;
-## - a top layer (above the VHS filter): everything you need to read, with dark outlines:
-##   hearts, ammo, kills, centre messages, room line, controls hint.
+## Game HUD: hearts, ammo, kills, centre messages, player list, controls hint, and the
+## camcorder overlay (REC, PLAY, date, clock). All of it sits under the VHS filter, so the
+## filter distorts it like text burned into the tape.
 
 const START_SECONDS: int = 30 * 60  # fake clock starts at 00:30:00
-const TOP_LAYER: int = 105  # VHS filter is 100, touch controls 110
 const HEART_RED := Color(1.0, 0.22, 0.25)
 const HEART_EMPTY := Color(1.0, 1.0, 1.0, 0.25)
 
-var _top: CanvasLayer
 var _top_root: Control
 var _root: Control
 var _overlay: Control
@@ -44,14 +40,11 @@ func _ready() -> void:
 	_date_label = _label(_overlay, "DEC 11 2026", tape, Vector2(0, 1), Vector2(40, -112), 400.0, HORIZONTAL_ALIGNMENT_LEFT)
 	_time_label = _label(_overlay, "00:30:00", tape, Vector2(0, 1), Vector2(40, -74), 400.0, HORIZONTAL_ALIGNMENT_LEFT)
 
-	# Readable layer, above the filter.
-	_top = CanvasLayer.new()
-	_top.layer = TOP_LAYER
-	add_child(_top)
-	_top_root = _full_rect(_top)
-	var big := _settings(font, 30, Color(1.0, 1.0, 0.96), 8)
-	var small := _settings(font, 17, Color(1.0, 1.0, 0.96), 6)
-	var msg := _settings(font, 44, Color(1.0, 0.86, 0.3), 10)
+	# Game info, on the same layer (under the filter).
+	_top_root = _root
+	var big := _settings(font, 30, Color(0.96, 0.96, 0.92), 0)
+	var small := _settings(font, 15, Color(0.92, 0.92, 0.88, 0.85), 0)
+	var msg := _settings(font, 40, Color(1.0, 0.85, 0.35), 0)
 
 	_hearts_view = Control.new()
 	_hearts_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -85,16 +78,14 @@ func _process(delta: float) -> void:
 	_overlay.position.x = randf_range(-3.0, 3.0) if randf() < 0.04 else 0.0
 
 
-## Portrait phones get a very tall virtual canvas; scale both layers up so text stays readable.
+## Portrait phones get a very tall virtual canvas; scale the HUD up so text stays readable.
 func _fit_screen() -> void:
 	var vs: Vector2 = get_viewport().get_visible_rect().size
 	var s: float = 1.8 if vs.y > vs.x else 1.0
-	for layer: CanvasLayer in [self, _top]:
-		layer.scale = Vector2(s, s)
-	for r: Control in [_root, _top_root]:
-		r.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		r.position = Vector2.ZERO
-		r.size = vs / s
+	scale = Vector2(s, s)
+	_root.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_root.position = Vector2.ZERO
+	_root.size = vs / s
 
 
 func set_status(hearts: int, ammo: int, in_car: bool) -> void:
@@ -135,8 +126,6 @@ func _draw_hearts() -> void:
 	for i: int in 3:
 		var c := Vector2(18.0 + i * 44.0, 18.0)
 		var color: Color = HEART_RED if i < _hearts else HEART_EMPTY
-		# Dark outline first so the hearts read on any background.
-		_hearts_view.draw_colored_polygon(_heart_points(c, 19.5), Color(0, 0, 0, 0.75))
 		_hearts_view.draw_colored_polygon(_heart_points(c, 16.0), color)
 
 

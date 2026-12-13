@@ -29,16 +29,10 @@ const SIDEWALK := Color(0.62, 0.59, 0.54)
 const PAINT_YELLOW := Color(0.86, 0.74, 0.34)
 const PAINT_WHITE := Color(0.85, 0.85, 0.82)
 
-## One parked car and one spawn point per player slot. Car: [x, z, yaw, color].
+## Parked cars [x, z, yaw, color] (only one player can drive each), and one spawn point per player slot.
 const CARS: Array = [
 	[6.0, 3.0, -PI * 0.5, Color(0.88, 0.70, 0.26)],
 	[-8.0, -3.5, PI * 0.5, Color(0.70, 0.22, 0.20)],
-	[3.0, -14.0, 0.0, Color(0.25, 0.40, 0.72)],
-	[-3.0, 14.0, PI, Color(0.30, 0.55, 0.42)],
-	[24.0, -3.0, PI * 0.5, Color(0.85, 0.85, 0.82)],
-	[-26.0, 3.0, -PI * 0.5, Color(0.20, 0.20, 0.24)],
-	[3.0, 32.0, 0.0, Color(0.55, 0.30, 0.62)],
-	[-3.0, -34.0, PI, Color(0.90, 0.45, 0.20)],
 ]
 const SPAWNS: Array[Vector3] = [
 	Vector3(3.0, 0.0, 0.3), Vector3(-8.0, 0.0, -0.5), Vector3(0.0, 0.0, -14.0), Vector3(0.0, 0.0, 14.0),
@@ -122,6 +116,7 @@ func _start_game() -> void:
 	player.fired.connect(_on_player_fired)
 	player.dry_fire.connect(_on_dry_fire)
 	add_child(player)
+	player.set_name_tag(Net.my_name)
 	if not Net.is_online():
 		pickups.start_local()
 	camera_rig.set_target(player, true)
@@ -271,16 +266,16 @@ func _on_joined_room(_my_id: String, _slot: int, peers: Array) -> void:
 	pickups.set_items(Net.welcome_items)
 	for p: Variant in peers:
 		var peer: Dictionary = p
-		_add_remote(str(peer.get("id", "")), int(peer.get("slot", 0)))
+		_add_remote(str(peer.get("id", "")), int(peer.get("slot", 0)), str(peer.get("name", "PLAYER")))
 		var car_i: int = int(peer.get("car", -1))
 		if car_i >= 0 and car_i < cars.size():
 			_on_car_owner(car_i, str(peer.get("id", "")))
 	_update_room_label()
 
 
-func _on_peer_joined(id: String, slot: int) -> void:
-	_add_remote(id, slot)
-	hud.show_message("PLAYER %d JOINED" % (slot + 1))
+func _on_peer_joined(id: String, slot: int, peer_name: String) -> void:
+	_add_remote(id, slot, peer_name)
+	hud.show_message("%s JOINED" % peer_name)
 	_update_room_label()
 	# Late joiner: tell them where the cars I moved are now.
 	for i: int in cars.size():
@@ -293,18 +288,19 @@ func _on_peer_joined(id: String, slot: int) -> void:
 func _on_peer_left(id: String) -> void:
 	var rp: RemotePlayer = remotes.get(id)
 	if rp != null:
-		hud.show_message("PLAYER %d LEFT" % (rp.slot + 1))
+		hud.show_message("%s LEFT" % rp.player_name)
 		rp.queue_free()
 	remotes.erase(id)
 	_update_room_label()
 
 
-func _add_remote(id: String, slot: int) -> void:
+func _add_remote(id: String, slot: int, peer_name: String) -> void:
 	if id == "" or remotes.has(id):
 		return
 	var rp: RemotePlayer = RemotePlayer.new()
 	rp.peer_id = id
 	rp.slot = slot
+	rp.player_name = peer_name
 	rp.hit_requested.connect(_on_remote_hit_requested)
 	add_child(rp)
 	remotes[id] = rp
@@ -409,7 +405,8 @@ func _on_hit_by(shooter: String, dir: Vector3, damage: int) -> void:
 	_down_dir = dir
 	player.knock_down(dir)
 	Net.count("deaths")
-	hud.show_message("WASTED", RESPAWN_DELAY)
+	var killer: RemotePlayer = remotes.get(shooter)
+	hud.show_message("WASTED BY %s" % killer.player_name if killer != null else "WASTED", RESPAWN_DELAY)
 	Net.send({"t": "ko", "by": shooter})
 	_send_state()
 	get_tree().create_timer(RESPAWN_DELAY).timeout.connect(_respawn_local)
@@ -417,16 +414,16 @@ func _on_hit_by(shooter: String, dir: Vector3, damage: int) -> void:
 
 func _on_ko(victim: String, by: String) -> void:
 	var v: RemotePlayer = remotes.get(victim)
-	var victim_n: int = v.slot + 1 if v != null else 0
+	var victim_name: String = v.player_name if v != null else "SOMEONE"
 	if by == Net.my_id:
 		Net.count("kills")
 		kills += 1
 		hud.set_kills(kills)
-		hud.show_message("YOU WASTED PLAYER %d" % victim_n, 1.6)
+		hud.show_message("YOU WASTED %s" % victim_name, 1.6)
 	else:
 		var k: RemotePlayer = remotes.get(by)
 		if k != null:
-			hud.show_message("P%d WASTED P%d" % [k.slot + 1, victim_n], 1.6)
+			hud.show_message("%s WASTED %s" % [k.player_name, victim_name], 1.6)
 
 
 func _respawn_local() -> void:
@@ -513,7 +510,11 @@ func _on_dry_fire() -> void:
 
 func _update_room_label() -> void:
 	if Net.is_online():
-		hud.set_room("ROOM %s  ·  %d/%d PLAYERS  ·  YOU ARE P%d" % [Net.room, remotes.size() + 1, Net.max_players, Net.my_slot + 1])
+		var names: PackedStringArray = [Net.my_name]
+		for id: Variant in remotes:
+			var rp: RemotePlayer = remotes[id]
+			names.append(rp.player_name)
+		hud.set_room("%d/%d PLAYERS  ·  %s" % [names.size(), Net.max_players, ", ".join(names)])
 	else:
 		hud.set_room("")
 

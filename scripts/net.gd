@@ -4,7 +4,7 @@ extends Node
 ## Messages are small JSON dictionaries; see relay/src/index.js.
 
 signal joined_room(my_id: String, slot: int, peers: Array)
-signal peer_joined(id: String, slot: int)
+signal peer_joined(id: String, slot: int, name: String)
 signal peer_left(id: String)
 signal car_owner_changed(car: int, owner: String)
 signal car_denied(car: int)
@@ -28,6 +28,8 @@ var room: String = ""
 var max_players: int = 8
 var my_id: String = ""
 var my_slot: int = 0
+## This player's name, saved on the device. Shown above your head to other players.
+var my_name: String = ""
 ## Pickups on the map when we joined ([{id, type, spot}]); later changes arrive as messages.
 var welcome_items: Array = []
 ## Gameplay counters for this session, sent with each check-in (anonymous analytics).
@@ -55,6 +57,7 @@ func _ready() -> void:
 	_status_http.request_completed.connect(_on_status_completed)
 	add_child(_status_http)
 	_pid = _load_player_id()
+	my_name = _load_name()
 
 
 func is_online() -> bool:
@@ -71,7 +74,7 @@ func play_online() -> void:
 func _open() -> void:
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 1 << 18
-	var err: Error = _ws.connect_to_url("%s/play" % relay_url())
+	var err: Error = _ws.connect_to_url("%s/play?name=%s" % [relay_url(), my_name.uri_encode()])
 	if err != OK:
 		_ws = null
 		connection_failed.emit("Can't reach the game server")
@@ -159,7 +162,7 @@ func _handle(msg: Dictionary) -> void:
 				mode = Mode.NONE
 				connection_failed.emit("All rooms are full right now")
 		"join":
-			peer_joined.emit(str(msg.get("id", "")), int(msg.get("slot", 0)))
+			peer_joined.emit(str(msg.get("id", "")), int(msg.get("slot", 0)), str(msg.get("name", "PLAYER")))
 		"leave":
 			peer_left.emit(str(msg.get("id", "")))
 		"car_owner":
@@ -243,6 +246,52 @@ static func _load_player_id() -> String:
 	if w != null:
 		w.store_string(id)
 	return id
+
+
+# --- Player name --------------------------------------------------------
+
+const NAME_PATH: String = "user://player_name.txt"
+const NAME_MAX: int = 12
+
+
+## Letters, digits, space, - and _; at most 12 characters; upper case to match the HUD.
+static func clean_name(raw: String) -> String:
+	var out: String = ""
+	for ch: String in raw.strip_edges():
+		var code: int = ch.unicode_at(0)
+		var ok: bool = ch == " " or ch == "-" or ch == "_" or (code >= 48 and code <= 57) \
+			or ch.to_upper() != ch.to_lower() or code > 0x5ff
+		if ok:
+			out += ch
+	return out.strip_edges().left(NAME_MAX).to_upper()
+
+
+func set_name_and_save(raw: String) -> void:
+	var n: String = clean_name(raw)
+	if n == "":
+		return
+	my_name = n
+	var f: FileAccess = FileAccess.open(NAME_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(n)
+
+
+static func _load_name() -> String:
+	if FileAccess.file_exists(NAME_PATH):
+		var f: FileAccess = FileAccess.open(NAME_PATH, FileAccess.READ)
+		if f != null:
+			var saved: String = clean_name(f.get_as_text())
+			if saved != "":
+				return saved
+	return "PLAYER%d" % (randi() % 900 + 100)
+
+
+## Text prompt in the browser (works with phone keyboards). "" if cancelled or not on the web.
+static func prompt_name(current: String) -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var v: Variant = JavaScriptBridge.eval("prompt('Your name (max 12)', %s) || ''" % JSON.stringify(current))
+	return str(v) if v != null else ""
 
 
 # --- Page helpers -------------------------------------------------------

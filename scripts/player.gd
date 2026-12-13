@@ -83,6 +83,10 @@ func can_be_hit() -> bool:
 	return not _down and visible and _protect <= 0.0
 
 
+func set_name_tag(text: String) -> void:
+	_avatar.set_name_tag(text)
+
+
 func give_gun() -> void:
 	ammo = GUN_AMMO
 	_avatar.set_armed(true)

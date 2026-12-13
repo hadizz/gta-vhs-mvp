@@ -197,7 +197,8 @@ async function load() {
   }
   $("liveNote").textContent = Object.entries(parts).map(([k, n]) => n + " " + k).join(" · ") || "nobody right now";
   $("rooms").textContent = Object.values(s.rooms).reduce((a, b) => a + b, 0);
-  $("roomsNote").textContent = Object.entries(s.rooms).map(([r, n]) => "Room " + r + ": " + n + "/" + s.maxPlayers).join(" · ");
+  const names = Object.values(s.roomPlayers || {}).map((list) => list.join(", ")).filter((x) => x);
+  $("roomsNote").textContent = names.length ? names.join(" · ") : "nobody online";
   const t = s.daily.find((d) => d.day === localDay()) || { players: 0, sessions: 0, total_ms: 0, new_players: 0, peak: 0 };
   $("today").textContent = t.players;
   $("todayNote").textContent = t.new_players + " new · " + Math.max(0, t.players - t.new_players) + " returning";

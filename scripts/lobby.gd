@@ -1,6 +1,7 @@
 extends CanvasLayer
-## Start menu: play online (auto-joins a public room with space) or play solo.
-## Shows how many players are in each room. Drawn above the VHS filter so it stays readable.
+## Start menu: your name, play online (auto-joins a public room with space) or play solo.
+## Shows how many players are online. Sits under the VHS layer, so it looks like
+## a tape menu.
 
 signal start_game
 ## Emitted the first time the menu is used with a finger, so touch controls can show at once.
@@ -13,13 +14,15 @@ var _root: Control
 var _status: Label
 var _rooms_label: Label
 var _online_btn: Button
+var _name_btn: Button
+var _name_edit: LineEdit
 var _buttons: Array[Button] = []
 var _touched: bool = false
 var _refresh: float = 0.0
 
 
 func _ready() -> void:
-	layer = 106
+	layer = 60
 	_font = SystemFont.new()
 	_font.font_names = PackedStringArray(["Menlo", "Monaco", "Courier New", "monospace"])
 	_font.font_weight = 700
@@ -41,6 +44,19 @@ func _ready() -> void:
 	col.add_child(_text("GTA  VHS", 56, Color(1.0, 0.85, 0.35)))
 	_rooms_label = _text("checking rooms...", 18, Color(0.85, 0.85, 0.8, 0.8))
 	col.add_child(_rooms_label)
+	if OS.has_feature("web"):
+		_name_btn = _button("NAME: %s" % Net.my_name, _on_name_prompt)
+		col.add_child(_name_btn)
+	else:
+		_name_edit = LineEdit.new()
+		_name_edit.text = Net.my_name
+		_name_edit.placeholder_text = "YOUR NAME"
+		_name_edit.max_length = Net.NAME_MAX
+		_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_name_edit.custom_minimum_size = Vector2(360, 56)
+		_name_edit.add_theme_font_override("font", _font)
+		_name_edit.add_theme_font_size_override("font_size", 26)
+		col.add_child(_name_edit)
 	_online_btn = _button("PLAY ONLINE", _on_online)
 	col.add_child(_online_btn)
 	col.add_child(_button("PLAY SOLO", _on_solo))
@@ -83,7 +99,21 @@ func _input(event: InputEvent) -> void:
 			return
 
 
+func _on_name_prompt() -> void:
+	var typed: String = Net.prompt_name(Net.my_name)
+	if typed.strip_edges() != "":
+		Net.set_name_and_save(typed)
+		_name_btn.text = "NAME: %s" % Net.my_name
+
+
+func _save_typed_name() -> void:
+	if _name_edit != null:
+		Net.set_name_and_save(_name_edit.text)
+		_name_edit.text = Net.my_name
+
+
 func _on_online() -> void:
+	_save_typed_name()
 	_status.text = "CONNECTING..."
 	_status.add_theme_color_override("font_color", Color(0.9, 0.9, 0.85))
 	_set_enabled(false)
@@ -91,6 +121,7 @@ func _on_online() -> void:
 
 
 func _on_solo() -> void:
+	_save_typed_name()
 	Net.leave()
 	Net.mode = Net.Mode.SOLO
 	_close()
@@ -108,13 +139,13 @@ func _on_failed(reason: String) -> void:
 
 
 func _on_status(rooms: Dictionary, max_players: int) -> void:
-	var parts: PackedStringArray = []
 	var total: int = 0
 	for key: Variant in rooms.keys():
-		var n: int = int(rooms[key])
-		total += n
-		parts.append("ROOM %s: %d/%d" % [str(key), n, max_players])
-	_rooms_label.text = "  ·  ".join(parts) if total > 0 else "nobody online yet. start a room!"
+		total += int(rooms[key])
+	if total == 0:
+		_rooms_label.text = "nobody online yet. be the first!"
+	else:
+		_rooms_label.text = "%d %s online · up to %d per game" % [total, "player" if total == 1 else "players", max_players]
 
 
 func _close() -> void:

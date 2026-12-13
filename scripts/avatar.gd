@@ -18,6 +18,7 @@ var _pivot: Node3D
 var _gun: MeshInstance3D
 var _tint_mats: Array[StandardMaterial3D] = []
 var _tint_colors: Array[Color] = []
+var _name_tag: Label3D
 var _flash: OmniLight3D
 var _flash_mesh: MeshInstance3D
 
@@ -49,6 +50,26 @@ func _ready() -> void:
 	muzzle.add_child(_flash)
 	_flash_mesh = Util.box(muzzle, Vector3(0.25, 0.25, 0.25), Vector3.ZERO, Color(1.0, 0.85, 0.4), 6.0)
 	_flash_mesh.visible = false
+
+
+## Name floating above the head (always faces the camera).
+func set_name_tag(text: String, height: float = 2.95) -> void:
+	if _name_tag == null:
+		_name_tag = Label3D.new()
+		_name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_name_tag.no_depth_test = true
+		_name_tag.fixed_size = true
+		_name_tag.pixel_size = 0.0028
+		_name_tag.font_size = 30
+		_name_tag.outline_size = 8
+		_name_tag.modulate = shirt_color.lightened(0.45)
+		var font := SystemFont.new()
+		font.font_names = PackedStringArray(["Menlo", "Monaco", "Courier New", "monospace"])
+		font.font_weight = 700
+		_name_tag.font = font
+		add_child(_name_tag)
+	_name_tag.position.y = height
+	_name_tag.text = text
 
 
 ## Show or hide the pistol (players start unarmed and must loot a gun).

@@ -16,6 +16,7 @@ const CAR_HIT_COOLDOWN: float = 1.0
 
 var peer_id: String = ""
 var slot: int = 0
+var player_name: String = "PLAYER"
 
 var _avatar: Avatar
 var _shape: CollisionShape3D
@@ -44,6 +45,7 @@ func _ready() -> void:
 	_avatar = Avatar.new()
 	_avatar.shirt_color = Avatar.SLOT_COLORS[slot % Avatar.SLOT_COLORS.size()]
 	add_child(_avatar)
+	_avatar.set_name_tag(player_name)
 	# Three little hearts floating above the head.
 	_heart_root = Node3D.new()
 	_heart_root.position.y = 2.55
@@ -94,7 +96,7 @@ func apply_state(msg: Dictionary) -> void:
 		_down = down
 		_avatar.set_down(down, Vector3(float(msg.get("dx", 0.0)), 0.0, float(msg.get("dz", 1.0))))
 	collision_layer = 0 if (_in_car or _down) else 16
-	_heart_root.visible = not _down
+	_heart_root.visible = not _down and not _in_car
 
 
 func show_shot() -> void:

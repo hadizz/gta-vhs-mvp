@@ -1,6 +1,6 @@
 // Relay + analytics for GTA VHS MVP (Cloudflare Worker).
 //
-//   GET  /play        WebSocket. Auto-joins one of the public rooms (fills room 1 first).
+//   GET  /play?name=  WebSocket. Auto-joins one of the public rooms (fills room 1 first).
 //   GET  /status      Players per room, for the game's start menu.
 //   POST /beat        Game check-in every 30 s (anonymous). Stored in D1 for analytics.
 //   GET  /admin       Admin page (live players + daily stats).
@@ -22,6 +22,13 @@ const MAX_PLAYERS = 8;
 const MAX_MESSAGE_BYTES = 1024;
 const LIVE_WINDOW_MS = 75_000; // a player counts as "playing now" if seen in the last 75 s
 const ID = /^[a-f0-9-]{8,36}$/;
+const NAME_MAX = 12;
+
+/** Player name: letters, digits, space, - and _ only, at most 12 characters. */
+function cleanName(raw) {
+  const name = String(raw || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, NAME_MAX);
+  return name || "PLAYER";
+}
 const MODES = new Set(["solo", "online"]);
 const DEVICES = new Set(["desktop", "web-desktop", "web-mobile"]);
 const COUNTERS = ["shots", "kills", "dummy_kills", "deaths", "guns", "meds", "cars"];
@@ -52,6 +59,13 @@ function roomStub(env, name) {
   return env.ROOMS.get(env.ROOMS.idFromName("public-" + name));
 }
 
+async function roomNames(env) {
+  const lists = await Promise.all(
+    ROOMS.map(async (name) => (await (await roomStub(env, name).fetch("https://room/names")).json()).names),
+  );
+  return Object.fromEntries(ROOMS.map((name, i) => [name, lists[i]]));
+}
+
 async function roomCounts(env) {
   const counts = await Promise.all(
     ROOMS.map(async (name) => {
@@ -77,7 +91,8 @@ export default {
       const counts = await roomCounts(env);
       const open = ROOMS.filter((r) => counts[r] < MAX_PLAYERS).sort((a, b) => counts[b] - counts[a]);
       const name = open.length > 0 ? open[0] : ROOMS[0]; // all full: that room answers "full"
-      const forwarded = new Request(`https://room/ws?room=${name}`, request);
+      const player = encodeURIComponent(cleanName(url.searchParams.get("name")));
+      const forwarded = new Request(`https://room/ws?room=${name}&name=${player}`, request);
       return roomStub(env, name).fetch(forwarded);
     }
 
@@ -262,8 +277,9 @@ async function stats(env, tzMinutes) {
       `SELECT COUNT(DISTINCT pid) AS players, COUNT(*) AS sessions, SUM(last_seen - started) AS total_ms,
               SUM(kills) AS kills, SUM(shots) AS shots FROM sessions`,
     ).first(),
-    roomCounts(env),
+    roomNames(env),
   ]);
+  const roomPlayers = rooms;
   const newByDay = Object.fromEntries(newPlayers.results.map((r) => [r.day, r.n]));
   const peakByDay = Object.fromEntries(peaks.results.map((r) => [r.day, r.peak]));
   const days = daily.results.map((d) => ({
@@ -280,7 +296,8 @@ async function stats(env, tzMinutes) {
     now,
     live: live.n,
     liveBreakdown: liveByMode.results,
-    rooms,
+    rooms: Object.fromEntries(Object.entries(roomPlayers).map(([r, names]) => [r, names.length])),
+    roomPlayers,
     maxPlayers: MAX_PLAYERS,
     daily: days,
     hours,
@@ -377,6 +394,9 @@ export class Room {
     if (url.pathname === "/count") {
       return Response.json({ players: this.players().length });
     }
+    if (url.pathname === "/names") {
+      return Response.json({ names: this.players().map((ws) => this.info(ws).name || "PLAYER") });
+    }
     const room = url.searchParams.get("room") || "?";
     this.dropStale();
     const sockets = this.players();
@@ -397,8 +417,9 @@ export class Room {
     }
 
     const id = crypto.randomUUID().slice(0, 8);
+    const name = cleanName(url.searchParams.get("name"));
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, slot, car: -1, seen: Date.now() });
+    server.serializeAttachment({ id, slot, name, car: -1, seen: Date.now() });
 
     if (sockets.length === 0) {
       await this.ctx.storage.put("items", []);
@@ -409,11 +430,11 @@ export class Room {
     }
     const peers = sockets.map((ws) => {
       const p = this.info(ws);
-      return { id: p.id, slot: p.slot, car: p.car };
+      return { id: p.id, slot: p.slot, name: p.name || "PLAYER", car: p.car };
     });
     const items = await this.items();
     server.send(JSON.stringify({ t: "welcome", id, slot, room, max: MAX_PLAYERS, peers, items }));
-    this.broadcast({ t: "join", id, slot }, server);
+    this.broadcast({ t: "join", id, slot, name }, server);
     return new Response(null, { status: 101, webSocket: client });
   }
 

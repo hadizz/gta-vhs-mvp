@@ -24,13 +24,14 @@ Headless sanity check (should print nothing but the engine banner):
 
 ## Multiplayer (online, 2 rooms × 8 players)
 
-The start menu has **Play online** and **Play solo**, and shows how many players are in each room.
+The start menu has your **name**, **Play online** and **Play solo**, and shows how many players are online.
 
 - **Play online** puts you in a public room. It fills room 1 first, then room 2, so players end up together.
 - Everyone sees each other walk, drive and shoot.
 - **Hearts:** every player has 3. A bullet takes 1, and getting run over by a car takes all 3. At 0 hearts you are "WASTED" and respawn after 3 seconds with full hearts, no gun, and a short spawn protection. Each player's hearts float above their head.
 - Knocking down a player or a dummy counts as a kill.
-- There are 8 cars, and only one player can drive a car at a time.
+- There are 2 cars, and only one player can drive a car at a time.
+- **Names:** set your name in the start menu (max 12 characters, saved on the device). It floats above your head, and other players see it in messages like "HADI WASTED ALEX". The HUD lists everyone in your game.
 - In online mode **R** respawns you instead of reloading the world.
 
 How it works: `relay/` is a Cloudflare Worker. Each room is a Durable Object that forwards messages between its players, gives out player slots, and decides who gets a car when two players try to enter it. Each game is in charge of its own player and the car it drives, and sends its state 12 times a second. When a bullet hits another player, the shooter's game asks the victim's game to fall over.
