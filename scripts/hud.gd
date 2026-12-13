@@ -55,7 +55,7 @@ func _ready() -> void:
 	_ammo_label = _label(_top_root, "NO GUN", small, Vector2(0, 0), Vector2(40, 136), 420.0, HORIZONTAL_ALIGNMENT_LEFT)
 
 	_kills_label = _label(_top_root, "KILLS 00", big, Vector2(1, 1), Vector2(-340, -74), 300.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	_hint_label = _label(_top_root, "WASD move · mouse aim · click shoot · F car · F1 VHS · R restart",
+	_hint_label = _label(_top_root, "W/S walk to mouse · mouse aim · click shoot · F car · F1 VHS · R restart",
 		small, Vector2(0.5, 0), Vector2(-450, 70), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_room_label = _label(_top_root, "", small, Vector2(0.5, 0), Vector2(-450, 98), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_feed_label = _label(_top_root, "", msg, Vector2(0.5, 0.5), Vector2(-500, -150), 1000.0, HORIZONTAL_ALIGNMENT_CENTER)

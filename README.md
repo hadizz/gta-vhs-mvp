@@ -126,8 +126,9 @@ Once both are set, `/admin` only opens for someone who signed in through Access.
 
 | Action | Keys |
 |---|---|
-| Move / drive | W A S D or arrow keys (on foot, movement follows screen directions) |
-| Aim | Mouse |
+| Walk | W walks toward the mouse, S walks back. To turn, point the mouse. |
+| Aim | Mouse (the player always faces it) |
+| Drive | W / S throttle and brake, A / D steer |
 | Shoot | Left click or Space (hold for auto-fire, 0.25 s cooldown). Needs a looted gun. |
 | Enter or exit car | F (stand near the car) |
 | Toggle VHS effect | F1 |
@@ -138,7 +139,7 @@ Once both are set, `/admin` only opens for someone who signed in through Access.
 | Control | What it does |
 |---|---|
 | Left half of the screen | Floating stick: walk, or throttle and steer in the car |
-| Right half of the screen | Floating stick: aim; push past about a third of the way to fire |
+| FIRE button (bottom right) | Shoot; hold for auto-fire. You shoot the way you walk or last walked. |
 | CAR button | Enter or exit the car |
 | VHS / R buttons | Toggle the VHS effect / restart |
 

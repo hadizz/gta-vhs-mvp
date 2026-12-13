@@ -1,5 +1,7 @@
 extends CharacterBody3D
-## On-foot player: camera-relative WASD movement, mouse or touch aim, hitscan pistol.
+## On-foot player, hitscan pistol.
+## Desktop: the player faces the mouse; W walks toward it, S walks back (no strafing).
+## Touch: the left stick walks in any direction and the player faces where it walks.
 ## Starts unarmed with 3 hearts: loot a gun (20 bullets) to shoot, med kits heal a heart.
 ## Online, other players can hurt you; main.gd decides when you die and where you respawn.
 
@@ -20,8 +22,7 @@ const GUN_AMMO: int = 20
 const SHOT_MASK: int = 1 | 4 | 8 | 16
 
 var camera_rig: CameraRig
-## Touch mode: aim comes from the on-screen stick (aim_input, screen space, y down)
-## instead of the mouse; with no aim input the player faces where it walks.
+## Touch mode: no mouse; the player faces where it walks (aim_input, if set, overrides).
 var touch_mode: bool = false
 var aim_input: Vector2 = Vector2.ZERO
 var shirt_color: Color = Avatar.SLOT_COLORS[0]
@@ -56,12 +57,25 @@ func _physics_process(delta: float) -> void:
 	_protect = maxf(_protect - delta, 0.0)
 	if _down:
 		return
-	var input: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	var dir: Vector3 = camera_rig.ground_right() * input.x - camera_rig.ground_forward() * input.y
+	var dir: Vector3
+	if touch_mode:
+		var input: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+		dir = camera_rig.ground_right() * input.x - camera_rig.ground_forward() * input.y
+	else:
+		_aim()
+		# Forward / back along where the player faces (toward the mouse). A and D do nothing.
+		var forward := Vector3(-sin(_avatar.rotation.y), 0.0, -cos(_avatar.rotation.y))
+		var push: float = Input.get_axis("move_down", "move_up")
+		var to_cursor: Vector3 = _aim_point - global_position
+		to_cursor.y = 0.0
+		if push > 0.0 and to_cursor.length() < 0.6:
+			push = 0.0  # standing on the cursor: stop instead of spinning
+		dir = forward * push
 	velocity = dir * MOVE_SPEED
 	move_and_slide()
 	global_position.y = 0.0
-	_aim()
+	if touch_mode:
+		_aim()
 	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
 		if ammo > 0:
 			_shoot()

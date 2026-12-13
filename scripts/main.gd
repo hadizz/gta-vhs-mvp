@@ -230,7 +230,7 @@ func _add_touch_controls() -> void:
 
 func _on_touch_detected() -> void:
 	player.touch_mode = true
-	hud.set_hint("LEFT: move / drive   RIGHT: aim + fire   CAR: enter / exit")
+	hud.set_hint("LEFT: move / drive   FIRE: shoot   CAR: enter / exit")
 
 
 func _spawn_dummies() -> void:
