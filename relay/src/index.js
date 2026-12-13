@@ -31,6 +31,9 @@ const SPOT_COUNT = 32;
 const MAX_GUNS = 3;
 const MAX_MEDS = 2;
 const SPAWN_EVERY_MS = 6000;
+// Players the room hasn't heard from in this long are dropped (lost signal, closed laptop).
+// Games send state 12 times a second and a ping every 20 s, even when standing still.
+const STALE_MS = 45_000;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -344,6 +347,7 @@ export class Room {
   }
 
   async alarm() {
+    this.dropStale();
     if (this.players().length === 0) {
       await this.ctx.storage.put("items", []); // empty room: start fresh next time
       return;
@@ -353,7 +357,19 @@ export class Room {
   }
 
   players() {
-    return this.ctx.getWebSockets().filter((ws) => !this.info(ws).gone);
+    const now = Date.now();
+    return this.ctx.getWebSockets().filter((ws) => {
+      const p = this.info(ws);
+      return !p.gone && now - (p.seen || 0) < STALE_MS;
+    });
+  }
+
+  dropStale() {
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const p = this.info(ws);
+      if (!p.gone && now - (p.seen || 0) >= STALE_MS) this.leave(ws);
+    }
   }
 
   async fetch(request) {
@@ -362,6 +378,7 @@ export class Room {
       return Response.json({ players: this.players().length });
     }
     const room = url.searchParams.get("room") || "?";
+    this.dropStale();
     const sockets = this.players();
     const used = new Set(sockets.map((ws) => this.info(ws).slot));
     let slot = -1;
@@ -381,7 +398,7 @@ export class Room {
 
     const id = crypto.randomUUID().slice(0, 8);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, slot, car: -1 });
+    server.serializeAttachment({ id, slot, car: -1, seen: Date.now() });
 
     if (sockets.length === 0) {
       await this.ctx.storage.put("items", []);
@@ -409,8 +426,13 @@ export class Room {
       return;
     }
     if (msg === null || typeof msg !== "object" || typeof msg.t !== "string") return;
-    if (msg.t === "p") return; // keep-alive ping
     const me = this.info(ws);
+    const now = Date.now();
+    if (now - (me.seen || 0) > 5000) {
+      me.seen = now; // refreshed at most every 5 s to keep storage writes low
+      ws.serializeAttachment(me);
+    }
+    if (msg.t === "p") return; // keep-alive ping
 
     if (msg.t === "claim") {
       const car = Number(msg.car);
