@@ -1,7 +1,8 @@
 extends Control
 ## On-screen controls for touch devices (mobile web, iOS, Android).
 ## Left half: floating stick to walk (any direction; the player faces where it walks) or drive.
-## Right: FIRE button (hold for auto-fire). Round buttons: CAR (enter/exit), VHS, restart.
+## Right: FIRE button (hold for auto-fire). Round buttons: CAR (enter/exit, only near a car),
+## VHS, restart.
 ## The controls drive the normal input actions, so player and car code stay unchanged.
 ## Hidden until the first touch, so desktop players never see it.
 
@@ -20,6 +21,8 @@ const FIRE_COLOR := Color(1.0, 0.3, 0.25, 0.7)
 
 ## Set by main.gd. Typed loosely so restart/reload never leaves a stale typed ref.
 var player: Node3D
+## CAR button shows only when this is true (near a free car, or driving). Set by main.gd.
+var show_car: bool = false
 
 var _active: bool = false
 var _move_touch: int = -1
@@ -80,6 +83,8 @@ func _activate() -> void:
 
 func _on_touch_down(index: int, pos: Vector2) -> void:
 	for b: Dictionary in _buttons:
+		if not _button_on(b):
+			continue
 		var c: Vector2 = b["center"]
 		var r: float = b["radius"]
 		if pos.distance_to(c) <= r * 1.2:
@@ -164,6 +169,8 @@ func _draw() -> void:
 	_draw_stick(move_c, _move_vec, KNOB_COLOR)
 	_draw_caption(font, left_idle + Vector2(0.0, _stick_r + 30.0 * _s), "MOVE", _move_touch == -1)
 	for b: Dictionary in _buttons:
+		if not _button_on(b):
+			continue
 		var c: Vector2 = b["center"]
 		var r: float = b["radius"]
 		var held: bool = b["action"] == &"shoot" and _fire_touch != -1
@@ -172,6 +179,10 @@ func _draw() -> void:
 		var fs: int = roundi((30.0 if r > 50.0 * _s else 24.0) * _s)
 		var label: String = b["label"]
 		draw_string(font, c + Vector2(-r, fs * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color.WHITE)
+
+
+func _button_on(b: Dictionary) -> bool:
+	return b["action"] != &"interact" or show_car
 
 
 func _draw_stick(center: Vector2, vec: Vector2, knob: Color) -> void:

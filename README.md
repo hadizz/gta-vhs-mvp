@@ -24,7 +24,7 @@ Headless sanity check (should print nothing but the engine banner):
 
 ## Multiplayer (online, 2 rooms × 8 players)
 
-The start menu has your **name**, **Play online** and **Play solo**, and shows how many players are online.
+The start menu has your **name**, **Play online**, **Play solo** and **Instructions**, and shows how many players are online.
 
 - **Play online** puts you in a public room. It fills room 1 first, then room 2, so players end up together.
 - Everyone sees each other walk, drive and shoot.
@@ -140,7 +140,7 @@ Once both are set, `/admin` only opens for someone who signed in through Access.
 |---|---|
 | Left half of the screen | Floating stick: walk, or throttle and steer in the car |
 | FIRE button (bottom right) | Shoot; hold for auto-fire. You shoot the way you walk or last walked. |
-| CAR button | Enter or exit the car |
+| CAR button | Enter or exit the car (shows only next to a car, or while driving) |
 | VHS / R buttons | Toggle the VHS effect / restart |
 
 Landscape plays best. Portrait works too: the camera keeps a fixed width and the HUD is scaled up. The touch UI is `scripts/touch_controls.gd`; it drives the same input actions as the keyboard, so player and car code are shared.

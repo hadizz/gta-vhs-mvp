@@ -6,8 +6,6 @@ extends CharacterBody3D
 ## Online, other players can hurt you; main.gd decides when you die and where you respawn.
 
 signal fired(from: Vector3, end: Vector3)
-## Tried to shoot without a gun (throttled), so the HUD can say "find a gun".
-signal dry_fire
 
 const Avatar := preload("res://scripts/avatar.gd")
 const CameraRig := preload("res://scripts/camera_rig.gd")
@@ -76,12 +74,8 @@ func _physics_process(delta: float) -> void:
 	global_position.y = 0.0
 	if touch_mode:
 		_aim()
-	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		if ammo > 0:
-			_shoot()
-		else:
-			_cooldown = 1.0
-			dry_fire.emit()
+	if Input.is_action_pressed("shoot") and _cooldown <= 0.0 and ammo > 0:
+		_shoot()
 
 
 func yaw() -> float:

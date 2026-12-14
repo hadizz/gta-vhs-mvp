@@ -114,7 +114,6 @@ func _start_game() -> void:
 	player.shirt_color = Avatar.SLOT_COLORS[slot % Avatar.SLOT_COLORS.size()]
 	player.position = SPAWNS[slot % SPAWNS.size()]
 	player.fired.connect(_on_player_fired)
-	player.dry_fire.connect(_on_dry_fire)
 	add_child(player)
 	hud.set_player_name(Net.my_name)
 	if not Net.is_online():
@@ -131,6 +130,8 @@ func _process(delta: float) -> void:
 	if player == null:
 		return
 	hud.set_status(player.hearts, player.ammo, _driving >= 0)
+	if _touch != null:
+		_touch.show_car = _driving >= 0 or (not player.is_down() and _nearest_free_car() >= 0)
 	_check_pickups(delta)
 	if not Net.is_online():
 		return
@@ -163,13 +164,7 @@ func _toggle_car() -> void:
 		return
 	if player.is_down() or _pending_claim >= 0:
 		return
-	var best: int = -1
-	var best_d: float = ENTER_DISTANCE
-	for i: int in cars.size():
-		var d: float = player.global_position.distance_to(cars[i].global_position)
-		if d < best_d and cars[i].owner_id == "":
-			best = i
-			best_d = d
+	var best: int = _nearest_free_car()
 	if best == -1:
 		return
 	if Net.is_online():
@@ -177,6 +172,18 @@ func _toggle_car() -> void:
 		Net.send({"t": "claim", "car": best})
 	else:
 		_enter_car(best)
+
+
+## Closest car nobody drives, within ENTER_DISTANCE; -1 if none.
+func _nearest_free_car() -> int:
+	var best: int = -1
+	var best_d: float = ENTER_DISTANCE
+	for i: int in cars.size():
+		var d: float = player.global_position.distance_to(cars[i].global_position)
+		if d < best_d and cars[i].owner_id == "":
+			best = i
+			best_d = d
+	return best
 
 
 func _enter_car(i: int) -> void:
@@ -230,7 +237,6 @@ func _add_touch_controls() -> void:
 
 func _on_touch_detected() -> void:
 	player.touch_mode = true
-	hud.set_hint("LEFT: move / drive   FIRE: shoot   CAR: enter / exit")
 
 
 func _spawn_dummies() -> void:
@@ -502,10 +508,6 @@ func _apply_item(type: String) -> void:
 		hud.show_message("+1 HEART", 1.2)
 	if Net.is_online():
 		_send_state()
-
-
-func _on_dry_fire() -> void:
-	hud.show_message("NO GUN · FIND ONE", 1.0)
 
 
 func _update_room_label() -> void:

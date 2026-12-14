@@ -37,6 +37,16 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   .chart .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; position: relative; }
   .chart .b { background: var(--bar); border-radius: 2px 2px 0 0; min-height: 1px; }
   .chart .b.o { background: var(--bar2); }
+  .chart .col { cursor: crosshair; border-radius: 3px; }
+  .chart .col:hover { background: rgba(255,255,255,0.06); }
+  .chart .col:hover .b { filter: brightness(1.25); }
+  .tip { position: fixed; z-index: 10; pointer-events: none; background: #0d0d12; border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.6; min-width: 220px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
+  .tip b { color: var(--accent); display: block; margin-bottom: 4px; font-size: 13px; }
+  .tip .r { display: flex; justify-content: space-between; gap: 16px; }
+  .tip .r span:first-child { color: var(--muted); }
+  .tip hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 6px; }
   .legend { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 6px 0 12px; vertical-align: -1px; background: var(--bar); }
@@ -77,6 +87,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     <h2>Players over the last 24 hours</h2>
     <div class="card">
       <div class="chart" id="chart"></div>
+      <div class="tip" id="tip" hidden></div>
       <div class="axis"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>
       <div class="legend"><span>playing (solo + online)</span><span class="o">in online rooms</span></div>
     </div>
@@ -150,6 +161,37 @@ function meterCell(tr, frac) {
   tr.appendChild(td);
 }
 
+function showTip(h) {
+  const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const row = (k, v) => '<div class="r"><span>' + k + '</span><span>' + v + '</span></div>';
+  const avgSession = h.sessions ? dur(h.total_ms / h.sessions) : "–";
+  $("tip").innerHTML =
+    "<b>" + hm(h.at) + " – " + hm(h.at + 3600000) + "</b>" +
+    row("Most playing at once", h.live) +
+    row("Average playing", (h.avg_live || 0).toFixed(1)) +
+    row("Most in online rooms", h.online) +
+    "<hr>" +
+    row("Players who started", h.players) +
+    row("Sessions started", h.sessions) +
+    row("Online sessions", h.online_sessions) +
+    row("On phone", h.phone_players) +
+    row("Play time", dur(h.total_ms)) +
+    row("Avg session", avgSession) +
+    "<hr>" +
+    row("Kills", h.kills) + row("Deaths", h.deaths) + row("Shots", h.shots);
+  $("tip").hidden = false;
+}
+
+function moveTip(e) {
+  const tip = $("tip");
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY - hgt - 14;
+  if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+  if (y < 8) y = e.clientY + 18;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+
 async function load() {
   let res;
   try {
@@ -197,7 +239,9 @@ async function load() {
   for (const h of s.hours) {
     const col = document.createElement("div");
     col.className = "col";
-    col.title = new Date(h.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " – playing " + h.live + ", online " + h.online;
+    col.addEventListener("mouseenter", () => showTip(h));
+    col.addEventListener("mousemove", moveTip);
+    col.addEventListener("mouseleave", () => { $("tip").hidden = true; });
     const b1 = document.createElement("div"); b1.className = "b"; b1.style.height = (100 * h.live / max) + "%";
     const b2 = document.createElement("div"); b2.className = "b o"; b2.style.height = (100 * h.online / max) + "%";
     b2.style.marginTop = "2px";

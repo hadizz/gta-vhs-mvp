@@ -236,7 +236,7 @@ async function stats(env, tzMinutes) {
   const offsetMs = tzMinutes * 60_000;
   const since = now - 30 * 86_400_000;
   const day = (col) => `date((${col} + ?1) / 1000, 'unixepoch')`;
-  const [live, liveByMode, daily, newPlayers, peaks, hourly, countries, devices, allTime, rooms] = await Promise.all([
+  const [live, liveByMode, daily, newPlayers, peaks, hourly, hourSessions, countries, devices, allTime, rooms] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE last_seen > ?1").bind(now - LIVE_WINDOW_MS).first(),
     env.DB.prepare("SELECT mode, device, COUNT(*) AS n FROM sessions WHERE last_seen > ?1 GROUP BY mode, device")
       .bind(now - LIVE_WINDOW_MS).all(),
@@ -260,8 +260,19 @@ async function stats(env, tzMinutes) {
     env.DB.prepare(`SELECT ${day("ts")} AS day, MAX(live) AS peak FROM snapshots WHERE ts > ?2 GROUP BY day`)
       .bind(offsetMs, since).all(),
     env.DB.prepare(
-      `SELECT CAST((ts - ?1) / 3600000 AS INTEGER) AS hour, MAX(live) AS live, MAX(online) AS online
+      `SELECT CAST((ts - ?1) / 3600000 AS INTEGER) AS hour, MAX(live) AS live, MAX(online) AS online,
+              AVG(live) AS avg_live
        FROM snapshots WHERE ts > ?1 GROUP BY hour ORDER BY hour`,
+    ).bind(now - 24 * 3_600_000).all(),
+    // Sessions started in each of the last 24 hours (chart hover details).
+    env.DB.prepare(
+      `SELECT CAST((started - ?1) / 3600000 AS INTEGER) AS hour,
+              COUNT(DISTINCT pid) AS players, COUNT(*) AS sessions,
+              SUM(last_seen - started) AS total_ms,
+              SUM(CASE WHEN mode = 'online' THEN 1 ELSE 0 END) AS online_sessions,
+              COUNT(DISTINCT CASE WHEN device = 'web-mobile' THEN pid END) AS phone_players,
+              SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(shots) AS shots
+       FROM sessions WHERE started > ?1 GROUP BY hour`,
     ).bind(now - 24 * 3_600_000).all(),
     env.DB.prepare(
       `SELECT country, COUNT(DISTINCT pid) AS players, SUM(last_seen - started) AS total_ms
@@ -286,9 +297,19 @@ async function stats(env, tzMinutes) {
     peak: peakByDay[d.day] || 0,
   }));
   // Fill the 24 hourly buckets (oldest first) so the chart has no gaps.
-  const hours = Array.from({ length: 24 }, (_, i) => ({ live: 0, online: 0, at: now - (24 - i) * 3_600_000 }));
+  const hours = Array.from({ length: 24 }, (_, i) => ({
+    live: 0, online: 0, avg_live: 0, at: now - (24 - i) * 3_600_000,
+    players: 0, sessions: 0, total_ms: 0, online_sessions: 0, phone_players: 0, kills: 0, deaths: 0, shots: 0,
+  }));
   for (const h of hourly.results) {
-    if (h.hour >= 0 && h.hour < 24) hours[h.hour] = { ...hours[h.hour], live: h.live, online: h.online };
+    if (h.hour >= 0 && h.hour < 24) hours[h.hour] = { ...hours[h.hour], live: h.live, online: h.online, avg_live: h.avg_live };
+  }
+  for (const h of hourSessions.results) {
+    if (h.hour >= 0 && h.hour < 24) {
+      const { hour, ...rest } = h;
+      for (const k in rest) rest[k] = rest[k] || 0;
+      hours[h.hour] = { ...hours[h.hour], ...rest };
+    }
   }
   return {
     now,

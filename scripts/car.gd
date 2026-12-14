@@ -44,7 +44,7 @@ func _ready() -> void:
 	add_to_group("car")
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	collision_layer = 4
-	collision_mask = 1 | 2
+	collision_mask = 1 | 2 | 4  # buildings, the local player, other cars
 	var shape := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(2.0, 1.3, 4.2)

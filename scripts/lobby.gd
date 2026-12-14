@@ -1,6 +1,6 @@
 extends CanvasLayer
-## Start menu: your name, play online (auto-joins a public room with space) or play solo.
-## Shows how many players are online. Sits under the VHS layer, so it looks like
+## Start menu: your name, play online (auto-joins a public room with space), play solo,
+## and instructions. Shows how many players are online. Sits under the VHS layer, so it looks like
 ## a tape menu.
 
 signal start_game
@@ -17,6 +17,8 @@ var _online_btn: Button
 var _name_btn: Button
 var _name_edit: LineEdit
 var _buttons: Array[Button] = []
+var _menu: VBoxContainer
+var _help: VBoxContainer
 var _touched: bool = false
 var _refresh: float = 0.0
 
@@ -41,6 +43,7 @@ func _ready() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	center.add_child(col)
+	_menu = col
 	col.add_child(_text("GTA  VHS", 56, Color(1.0, 0.85, 0.35)))
 	_rooms_label = _text("checking rooms...", 18, Color(0.85, 0.85, 0.8, 0.8))
 	col.add_child(_rooms_label)
@@ -60,6 +63,8 @@ func _ready() -> void:
 	_online_btn = _button("PLAY ONLINE", _on_online)
 	col.add_child(_online_btn)
 	col.add_child(_button("PLAY SOLO", _on_solo))
+	col.add_child(_button("INSTRUCTIONS", _show_help.bind(true)))
+	_build_help(center)
 	_status = _text("", 18, Color(1.0, 0.55, 0.45))
 	col.add_child(_status)
 
@@ -138,14 +143,52 @@ func _on_failed(reason: String) -> void:
 	_set_enabled(true)
 
 
-func _on_status(rooms: Dictionary, max_players: int) -> void:
+func _on_status(rooms: Dictionary, _max_players: int) -> void:
 	var total: int = 0
 	for key: Variant in rooms.keys():
 		total += int(rooms[key])
 	if total == 0:
-		_rooms_label.text = "nobody online yet. be the first!"
+		_rooms_label.text = "nobody online"
 	else:
-		_rooms_label.text = "%d %s online · up to %d per game" % [total, "player" if total == 1 else "players", max_players]
+		_rooms_label.text = "%d %s online" % [total, "player" if total == 1 else "players"]
+
+
+const HELP_TEXT: String = """COMPUTER
+W  walk toward the mouse
+S  walk back
+MOUSE  aim and turn
+CLICK / SPACE  shoot (hold for auto-fire)
+F  get in / out of a car
+F1  VHS effect on / off
+R  restart
+
+PHONE
+LEFT STICK  walk any direction
+FIRE  shoot (hold for auto-fire)
+CAR  get in / out (shows near a car)
+
+GAME
+You start without a gun. Grab a gun
+for 20 bullets. Med kits give back
+a heart. 3 hearts: a bullet takes 1,
+a car takes all 3."""
+
+
+func _build_help(parent: Control) -> void:
+	_help = VBoxContainer.new()
+	_help.add_theme_constant_override("separation", 14)
+	_help.visible = false
+	parent.add_child(_help)
+	_help.add_child(_text("INSTRUCTIONS", 40, Color(1.0, 0.85, 0.35)))
+	var body := _text(HELP_TEXT, 18, Color(0.92, 0.92, 0.88))
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_help.add_child(body)
+	_help.add_child(_button("BACK", _show_help.bind(false)))
+
+
+func _show_help(on: bool) -> void:
+	_help.visible = on
+	_menu.visible = not on
 
 
 func _close() -> void:

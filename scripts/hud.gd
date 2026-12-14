@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Game HUD: hearts, ammo, kills, centre messages, player list, controls hint, and the
+## Game HUD: hearts, big bullet count, kills, centre messages, player list, your name, and the
 ## camcorder overlay (REC, PLAY, date, clock). All of it sits under the VHS filter, so the
 ## filter distorts it like text burned into the tape.
 
@@ -16,7 +16,6 @@ var _date_label: Label
 var _time_label: Label
 var _kills_label: Label
 var _name_label: Label
-var _hint_label: Label
 var _room_label: Label
 var _feed_label: Label
 var _ammo_label: Label
@@ -46,6 +45,7 @@ func _ready() -> void:
 	var big := _settings(font, 30, Color(0.96, 0.96, 0.92), 0)
 	var small := _settings(font, 15, Color(0.92, 0.92, 0.88, 0.85), 0)
 	var msg := _settings(font, 40, Color(1.0, 0.85, 0.35), 0)
+	var ammo := _settings(font, 44, Color(1.0, 0.85, 0.35), 0)
 
 	_hearts_view = Control.new()
 	_hearts_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -53,13 +53,11 @@ func _ready() -> void:
 	_hearts_view.size = Vector2(150, 40)
 	_hearts_view.draw.connect(_draw_hearts)
 	_top_root.add_child(_hearts_view)
-	_ammo_label = _label(_top_root, "NO GUN", small, Vector2(0, 0), Vector2(40, 136), 420.0, HORIZONTAL_ALIGNMENT_LEFT)
+	_ammo_label = _label(_top_root, "", ammo, Vector2(0, 0), Vector2(40, 132), 420.0, HORIZONTAL_ALIGNMENT_LEFT)
 
-	_name_label = _label(_top_root, "", small, Vector2(1, 0), Vector2(-440, 136), 400.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	_name_label = _label(_top_root, "", small, Vector2(1, 0), Vector2(-440, 72), 400.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	_kills_label = _label(_top_root, "KILLS 00", big, Vector2(1, 1), Vector2(-340, -74), 300.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	_hint_label = _label(_top_root, "W/S walk to mouse · mouse aim · click shoot · F car · F1 VHS · R restart",
-		small, Vector2(0.5, 0), Vector2(-450, 70), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
-	_room_label = _label(_top_root, "", small, Vector2(0.5, 0), Vector2(-450, 98), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
+	_room_label = _label(_top_root, "", small, Vector2(0.5, 0), Vector2(-450, 72), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_feed_label = _label(_top_root, "", msg, Vector2(0.5, 0.5), Vector2(-500, -150), 1000.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_feed_label.offset_bottom = _feed_label.offset_top + 60.0
 
@@ -94,12 +92,8 @@ func set_status(hearts: int, ammo: int, in_car: bool) -> void:
 	if hearts != _hearts:
 		_hearts = hearts
 		_hearts_view.queue_redraw()
-	if in_car:
-		_ammo_label.text = "DRIVING"
-	elif ammo > 0:
-		_ammo_label.text = "PISTOL  %02d / 20" % ammo
-	else:
-		_ammo_label.text = "NO GUN · FIND ONE"
+	# Bullets left, big; nothing when unarmed.
+	_ammo_label.text = "• %d" % ammo if ammo > 0 and not in_car else ""
 
 
 func set_room(text: String) -> void:
@@ -112,11 +106,7 @@ func show_message(text: String, seconds: float = 2.5) -> void:
 	_feed_time = seconds
 
 
-func set_hint(text: String) -> void:
-	_hint_label.text = text
-
-
-## Your name, top right (below PLAY and the hint line, so they never overlap).
+## Your name, top right under PLAY.
 func set_player_name(text: String) -> void:
 	_name_label.text = text
 
