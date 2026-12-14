@@ -19,6 +19,7 @@ var _name_edit: LineEdit
 var _buttons: Array[Button] = []
 var _menu: VBoxContainer
 var _help: VBoxContainer
+var _help_grid: GridContainer
 var _touched: bool = false
 var _refresh: float = 0.0
 
@@ -80,6 +81,8 @@ func _process(delta: float) -> void:
 	scale = Vector2(s, s)
 	_root.position = Vector2.ZERO
 	_root.size = vs / s
+	if _help_grid != null:
+		_help_grid.columns = 2 if _root.size.x > _root.size.y * 1.2 else 1
 	_refresh += delta
 	if _refresh >= STATUS_REFRESH:
 		_refresh = 0.0
@@ -153,25 +156,27 @@ func _on_status(rooms: Dictionary, _max_players: int) -> void:
 		_rooms_label.text = "%d %s online" % [total, "player" if total == 1 else "players"]
 
 
-const HELP_TEXT: String = """COMPUTER
+const HELP_SECTIONS: Array[String] = [
+	"""COMPUTER
 W  walk toward the mouse
 S  walk back
 MOUSE  aim and turn
-CLICK / SPACE  shoot (hold for auto-fire)
+CLICK / SPACE  shoot
 F  get in / out of a car
 F1  VHS effect on / off
-R  restart
-
-PHONE
+R  restart""",
+	"""PHONE
 LEFT STICK  walk any direction
-FIRE  shoot (hold for auto-fire)
-CAR  get in / out (shows near a car)
-
-GAME
-You start without a gun. Grab a gun
-for 20 bullets. Med kits give back
-a heart. 3 hearts: a bullet takes 1,
-a car takes all 3."""
+FIRE  shoot (hold)
+CAR  get in / out
+       (shows near a car)""",
+	"""GAME
+Start without a gun. Grab a
+gun for 20 bullets. Med kits
+give back a heart. A bullet
+takes 1 of your 3 hearts,
+a car takes all 3.""",
+]
 
 
 func _build_help(parent: Control) -> void:
@@ -180,9 +185,15 @@ func _build_help(parent: Control) -> void:
 	_help.visible = false
 	parent.add_child(_help)
 	_help.add_child(_text("INSTRUCTIONS", 40, Color(1.0, 0.85, 0.35)))
-	var body := _text(HELP_TEXT, 18, Color(0.92, 0.92, 0.88))
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_help.add_child(body)
+	# Two columns on wide screens, one on tall ones (set in _process).
+	_help_grid = GridContainer.new()
+	_help_grid.add_theme_constant_override("h_separation", 48)
+	_help_grid.add_theme_constant_override("v_separation", 18)
+	_help.add_child(_help_grid)
+	for section: String in HELP_SECTIONS:
+		var body := _text(section, 18, Color(0.92, 0.92, 0.88))
+		body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_help_grid.add_child(body)
 	_help.add_child(_button("BACK", _show_help.bind(false)))
 
 
