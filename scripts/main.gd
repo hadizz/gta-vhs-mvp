@@ -78,6 +78,9 @@ func _ready() -> void:
 		c.body_color = def[3]
 		c.position = Vector3(def[0], 0.0, def[1])
 		c.rotation.y = def[2]
+		c.home = c.position
+		c.home_yaw = def[2]
+		c.shot_at.connect(_on_car_shot)
 		add_child(c)
 		cars.append(c)
 	hud.set_kills(kills)
@@ -376,6 +379,10 @@ func _on_net_message(msg: Dictionary) -> void:
 					clampi(int(msg.get("dmg", 1)), 1, 3))
 		"ko":
 			_on_ko(from, str(msg.get("by", "")))
+		"boom":
+			var bi: int = int(msg.get("car", -1))
+			if bi >= 0 and bi < cars.size():
+				cars[bi].explode()
 		"dummy":
 			var di: int = int(msg.get("i", -1))
 			if di >= 0 and di < dummies.size():
@@ -403,11 +410,16 @@ func _on_remote_hit_requested(peer_id: String, dir: Vector3, damage: int) -> voi
 
 
 func _on_hit_by(shooter: String, dir: Vector3, damage: int) -> void:
-	if player == null or not player.can_be_hit() or _driving >= 0:
+	if player == null:
+		return
+	# The on-foot body is hidden while driving, so check "down" directly for drivers.
+	if (_driving >= 0 and player.is_down()) or (_driving < 0 and not player.can_be_hit()):
 		return
 	if not player.take_damage(damage):
 		_send_state()  # show the lost heart on other screens right away
 		return
+	if _driving >= 0:
+		_blow_up_my_car()
 	_down_dir = dir
 	player.knock_down(dir)
 	Net.count("deaths")
@@ -416,6 +428,36 @@ func _on_hit_by(shooter: String, dir: Vector3, damage: int) -> void:
 	Net.send({"t": "ko", "by": shooter})
 	_send_state()
 	get_tree().create_timer(RESPAWN_DELAY).timeout.connect(_respawn_local)
+
+
+## A bullet hit a car: if another player drives it, that player loses a heart.
+func _on_car_shot(body: CharacterBody3D, dir: Vector3) -> void:
+	var c: Car = body as Car
+	if Net.is_online() and c.owner_id != "" and c.owner_id != Net.my_id:
+		Net.send({"t": "hit", "target": c.owner_id, "dmg": 1, "dx": _r(dir.x), "dz": _r(dir.z)})
+
+
+## Killed while driving: the car explodes, the driver falls out next to it, and once the
+## driver has respawned the car goes back to where it was parked at the start.
+func _blow_up_my_car() -> void:
+	var i: int = _driving
+	var c: Car = cars[i]
+	_exit_car()  # driver lands at the door
+	c.explode()
+	if Net.is_online():
+		Net.send({"t": "boom", "car": i})
+		_send_state()
+	# After the driver has respawned elsewhere, so the car never lands on the body.
+	get_tree().create_timer(RESPAWN_DELAY + 0.3).timeout.connect(_return_car_home.bind(i))
+
+
+func _return_car_home(i: int) -> void:
+	var c: Car = cars[i]
+	if c.owner_id != "" or _driving == i:
+		return  # someone already took it
+	c.place(c.home.x, c.home.z, c.home_yaw)
+	if Net.is_online():
+		Net.send({"t": "car", "i": i, "x": _r(c.home.x), "z": _r(c.home.z), "r": _r(c.home_yaw)})
 
 
 func _on_ko(victim: String, by: String) -> void:
@@ -512,11 +554,8 @@ func _apply_item(type: String) -> void:
 
 func _update_room_label() -> void:
 	if Net.is_online():
-		var names: PackedStringArray = [Net.my_name]
-		for id: Variant in remotes:
-			var rp: RemotePlayer = remotes[id]
-			names.append(rp.player_name)
-		hud.set_room("%d/%d PLAYERS  ·  %s" % [names.size(), Net.max_players, ", ".join(names)])
+		var n: int = remotes.size() + 1
+		hud.set_room("%d %s IN THE GAME" % [n, "PLAYER" if n == 1 else "PLAYERS"])
 	else:
 		hud.set_room("")
 

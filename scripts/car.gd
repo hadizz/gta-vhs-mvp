@@ -19,6 +19,9 @@ const Util := preload("res://scripts/mesh_util.gd")
 @export var runover_speed: float = 5.0
 @export var body_color: Color = Color(0.88, 0.70, 0.26)
 
+## A bullet hit this car (main.gd passes it on to the driver, who loses a heart).
+signal shot_at(car: CharacterBody3D, dir: Vector3)
+
 const WHEEL_RADIUS: float = 0.4
 
 var driving: bool = false
@@ -28,6 +31,11 @@ var owner_id: String = ""
 var remote: bool = false
 ## Set once the local player has driven it; that player re-sends its position to late joiners.
 var moved_by_me: bool = false
+## Where the car is parked at the start; it goes back here after it blows up.
+var home: Vector3 = Vector3.ZERO
+var home_yaw: float = 0.0
+var _exploding: bool = false
+var _body: Node3D  # all visuals, so the explosion can toss them without moving the collider
 
 const NET_SMOOTHING: float = 12.0
 var _net_pos: Vector3 = Vector3.ZERO
@@ -55,14 +63,16 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
-	Util.box(self, Vector3(2.0, 0.7, 4.2), Vector3(0.0, 0.7, 0.0), body_color)
-	Util.box(self, Vector3(1.7, 0.6, 2.1), Vector3(0.0, 1.35, 0.3), Color(0.16, 0.18, 0.24))
-	Util.box(self, Vector3(1.74, 0.08, 1.9), Vector3(0.0, 1.68, 0.3), body_color)
-	Util.box(self, Vector3(2.04, 0.12, 0.2), Vector3(0.0, 0.42, -2.1), Color(0.3, 0.3, 0.32))
-	Util.box(self, Vector3(2.04, 0.12, 0.2), Vector3(0.0, 0.42, 2.1), Color(0.3, 0.3, 0.32))
+	_body = Node3D.new()
+	add_child(_body)
+	Util.box(_body, Vector3(2.0, 0.7, 4.2), Vector3(0.0, 0.7, 0.0), body_color)
+	Util.box(_body, Vector3(1.7, 0.6, 2.1), Vector3(0.0, 1.35, 0.3), Color(0.16, 0.18, 0.24))
+	Util.box(_body, Vector3(1.74, 0.08, 1.9), Vector3(0.0, 1.68, 0.3), body_color)
+	Util.box(_body, Vector3(2.04, 0.12, 0.2), Vector3(0.0, 0.42, -2.1), Color(0.3, 0.3, 0.32))
+	Util.box(_body, Vector3(2.04, 0.12, 0.2), Vector3(0.0, 0.42, 2.1), Color(0.3, 0.3, 0.32))
 	for sx: float in [-0.65, 0.65]:
-		Util.box(self, Vector3(0.45, 0.18, 0.08), Vector3(sx, 0.78, -2.12), Color(1.0, 0.95, 0.75), 5.0)
-		Util.box(self, Vector3(0.40, 0.15, 0.08), Vector3(sx, 0.78, 2.12), Color(0.9, 0.08, 0.05), 3.0)
+		Util.box(_body, Vector3(0.45, 0.18, 0.08), Vector3(sx, 0.78, -2.12), Color(1.0, 0.95, 0.75), 5.0)
+		Util.box(_body, Vector3(0.40, 0.15, 0.08), Vector3(sx, 0.78, 2.12), Color(0.9, 0.08, 0.05), 3.0)
 	for z: float in [-1.35, 1.35]:
 		for x: float in [-1.0, 1.0]:
 			_add_wheel(Vector3(x, WHEEL_RADIUS, z), z < 0.0)
@@ -71,7 +81,7 @@ func _build_visual() -> void:
 func _add_wheel(pos: Vector3, front: bool) -> void:
 	var pivot := Node3D.new()
 	pivot.position = pos
-	add_child(pivot)
+	_body.add_child(pivot)
 	var spinner := Node3D.new()
 	pivot.add_child(spinner)
 	var tire: MeshInstance3D = Util.cylinder(spinner, WHEEL_RADIUS, 0.34, Vector3.ZERO, Color(0.08, 0.08, 0.09))
@@ -197,6 +207,99 @@ func set_remote(on: bool) -> void:
 
 
 ## Hard placement (late-join snapshot or respawned car).
+func hit(dir: Vector3) -> void:
+	shot_at.emit(self, dir)
+
+
+## Explosion: fireball and smoke, and the car jumps, spins and lands. Driver logic is in main.gd.
+func explode() -> void:
+	if _exploding:
+		return
+	_exploding = true
+	spawn_explosion(get_parent(), global_position + Vector3(0.0, 1.0, 0.0))
+	var visual: Node3D = _body
+	var t := create_tween()
+	t.set_parallel(true)
+	t.tween_property(visual, "position:y", 1.6, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	t.tween_property(visual, "rotation:z", 0.6, 0.35)
+	t.tween_property(visual, "rotation:x", -0.35, 0.35)
+	t.chain().tween_property(visual, "position:y", 0.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	t.tween_property(visual, "rotation:z", 0.0, 0.35)
+	t.tween_property(visual, "rotation:x", 0.0, 0.35)
+	t.chain().tween_callback(func() -> void: _exploding = false)
+
+
+static func spawn_explosion(parent: Node, pos: Vector3) -> void:
+	var root := Node3D.new()
+	parent.add_child(root)
+	root.global_position = pos
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.6, 0.2)
+	light.light_energy = 10.0
+	light.omni_range = 16.0
+	root.add_child(light)
+	var t := root.create_tween()
+	t.set_parallel(true)
+	# [color, final size, grow time, offset, start delay, glowing fire?]
+	var parts: Array = [
+		[Color(0.2, 0.18, 0.18, 0.85), 4.6, 1.4, Vector3(0.0, 1.0, 0.0), 0.2, false],
+		[Color(0.28, 0.25, 0.24, 0.8), 3.6, 1.6, Vector3(1.0, 0.8, -0.7), 0.3, false],
+		[Color(0.95, 0.22, 0.04, 0.95), 4.6, 0.4, Vector3(0.3, 0.2, 0.2), 0.0, true],
+		[Color(1.0, 0.5, 0.05, 0.95), 3.8, 0.35, Vector3(-0.6, 0.4, -0.3), 0.05, true],
+		[Color(1.0, 0.85, 0.3), 2.4, 0.2, Vector3.ZERO, 0.0, true],
+	]
+	for p: Array in parts:
+		var mi := MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.5
+		sphere.height = 1.0
+		sphere.radial_segments = 12
+		sphere.rings = 6
+		mi.mesh = sphere
+		var fire: bool = p[5]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = p[0]
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		if fire:
+			mat.render_priority = 1  # fire draws over smoke
+		mi.material_override = mat
+		mi.position = p[3]
+		mi.scale = Vector3.ONE * 0.01
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		var size: float = p[1]
+		var dur: float = p[2]
+		var delay: float = p[4]
+		t.tween_property(mi, "scale", Vector3.ONE * size, dur).set_delay(delay).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		t.tween_property(mi, "position:y", mi.position.y + (0.6 if fire else 2.2), dur + 0.6).set_delay(delay)
+		t.tween_property(mat, "albedo_color:a", 0.0, dur * 0.8 + 0.4).set_delay(delay + dur * 0.5)
+	# Flying pieces of the car.
+	for i: int in 8:
+		var piece := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.35, 0.15, 0.3) * randf_range(0.7, 1.4)
+		piece.mesh = box
+		var pm := StandardMaterial3D.new()
+		pm.albedo_color = Color(0.15, 0.13, 0.12) if i % 2 == 0 else Color(1.0, 0.55, 0.1)
+		pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		piece.material_override = pm
+		root.add_child(piece)
+		var ang: float = TAU * i / 8.0 + randf_range(-0.3, 0.3)
+		var out := Vector3(cos(ang), 0.0, sin(ang)) * randf_range(2.5, 4.5)
+		var up: float = randf_range(1.5, 3.0)
+		var dur: float = randf_range(0.6, 0.85)
+		t.tween_property(piece, "position:x", out.x, dur)
+		t.tween_property(piece, "position:z", out.z, dur)
+		t.tween_property(piece, "position:y", up, dur * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		t.tween_property(piece, "position:y", -1.0, dur * 0.55).set_delay(dur * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		t.tween_property(piece, "rotation", Vector3(randf_range(-8, 8), randf_range(-8, 8), randf_range(-8, 8)), dur)
+		t.tween_property(piece, "visible", false, 0.0).set_delay(dur)
+	t.tween_property(light, "light_energy", 0.0, 0.7)
+	t.chain().tween_interval(0.5)
+	t.chain().tween_callback(root.queue_free)
+
+
 func place(x: float, z: float, yaw: float) -> void:
 	global_position = Vector3(x, 0.0, z)
 	rotation.y = yaw
