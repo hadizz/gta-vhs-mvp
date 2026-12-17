@@ -35,8 +35,10 @@ const COUNTERS = ["shots", "kills", "dummy_kills", "deaths", "guns", "meds", "ca
 
 // Pickups. Spot indexes map to positions in the game (scripts/pickups.gd, SPOTS).
 const SPOT_COUNT = 32;
-const MAX_GUNS = 3;
+// Must match scripts/pickups.gd.
+const MAX_WEAPONS = 5;
 const MAX_MEDS = 2;
+const WEAPON_TYPES = ["gun", "gun", "smg", "shotgun", "nade", "banana"];
 const SPAWN_EVERY_MS = 6000;
 // Players the room hasn't heard from in this long are dropped (lost signal, closed laptop).
 // Games send state 12 times a second and a ping every 20 s, even when standing still.
@@ -59,11 +61,9 @@ function roomStub(env, name) {
   return env.ROOMS.get(env.ROOMS.idFromName("public-" + name));
 }
 
-async function roomNames(env) {
-  const lists = await Promise.all(
-    ROOMS.map(async (name) => (await (await roomStub(env, name).fetch("https://room/names")).json()).names),
-  );
-  return Object.fromEntries(ROOMS.map((name, i) => [name, lists[i]]));
+async function roomDetails(env) {
+  const list = await Promise.all(ROOMS.map(async (name) => (await roomStub(env, name).fetch("https://room/names")).json()));
+  return Object.fromEntries(ROOMS.map((name, i) => [name, list[i]]));
 }
 
 async function roomCounts(env) {
@@ -286,9 +286,9 @@ async function stats(env, tzMinutes) {
       `SELECT COUNT(DISTINCT pid) AS players, COUNT(*) AS sessions, SUM(last_seen - started) AS total_ms,
               SUM(kills) AS kills, SUM(shots) AS shots FROM sessions`,
     ).first(),
-    roomNames(env),
+    roomDetails(env),
   ]);
-  const roomPlayers = rooms;
+  const roomPlayers = Object.fromEntries(Object.entries(rooms).map(([r, d]) => [r, d.names]));
   const newByDay = Object.fromEntries(newPlayers.results.map((r) => [r.day, r.n]));
   const peakByDay = Object.fromEntries(peaks.results.map((r) => [r.day, r.peak]));
   const days = daily.results.map((d) => ({
@@ -317,6 +317,7 @@ async function stats(env, tzMinutes) {
     liveBreakdown: liveByMode.results,
     rooms: Object.fromEntries(Object.entries(roomPlayers).map(([r, names]) => [r, names.length])),
     roomPlayers,
+    roomDetails: rooms,
     maxPlayers: MAX_PLAYERS,
     daily: days,
     hours,
@@ -360,9 +361,11 @@ export class Room {
     const items = await this.items();
     const added = [];
     for (;;) {
-      const guns = items.filter((i) => i.type === "gun").length;
       const meds = items.filter((i) => i.type === "med").length;
-      const type = guns < MAX_GUNS ? "gun" : meds < MAX_MEDS ? "med" : null;
+      const weapons = items.length - meds;
+      const type = weapons < MAX_WEAPONS
+        ? WEAPON_TYPES[Math.floor(Math.random() * WEAPON_TYPES.length)]
+        : meds < MAX_MEDS ? "med" : null;
       if (!type) break;
       const item = await this.spawnItem(items, type);
       if (!item) break;
@@ -395,7 +398,7 @@ export class Room {
     const now = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
       const p = this.info(ws);
-      if (!p.gone && now - (p.seen || 0) >= STALE_MS) this.leave(ws);
+      if (!p.gone && now - (p.seen || 0) >= STALE_MS) this.leave(ws, "silent 45 s");
     }
   }
 
@@ -405,7 +408,17 @@ export class Room {
       return Response.json({ players: this.players().length });
     }
     if (url.pathname === "/names") {
-      return Response.json({ names: this.players().map((ws) => this.info(ws).name || "PLAYER") });
+      const now = Date.now();
+      const players = this.players().map((ws) => {
+        const p = this.info(ws);
+        return {
+          name: p.name || "PLAYER", slot: p.slot, car: p.car,
+          seenAgo: Math.round((now - (p.seen || now)) / 1000),
+          joinedAgo: Math.round((now - (p.joined || now)) / 1000),
+        };
+      });
+      const items = await this.items();
+      return Response.json({ names: players.map((p) => p.name), players, items: items.length });
     }
     const room = url.searchParams.get("room") || "?";
     this.dropStale();
@@ -429,7 +442,8 @@ export class Room {
     const id = crypto.randomUUID().slice(0, 8);
     const name = cleanName(url.searchParams.get("name"));
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, slot, name, car: -1, seen: Date.now() });
+    server.serializeAttachment({ id, slot, name, car: -1, seen: Date.now(), joined: Date.now() });
+    console.log(JSON.stringify({ event: "join", room, id, slot, name, players: sockets.length + 1 }));
 
     if (sockets.length === 0) {
       await this.ctx.storage.put("items", []);
@@ -508,10 +522,14 @@ export class Room {
     this.leave(ws);
   }
 
-  leave(ws) {
+  leave(ws, reason = "closed") {
     const me = this.info(ws);
     if (me.gone) return;
     me.gone = true;
+    console.log(JSON.stringify({
+      event: "leave", reason, id: me.id, name: me.name, slot: me.slot,
+      playedSec: Math.round((Date.now() - (me.joined || Date.now())) / 1000),
+    }));
     ws.serializeAttachment(me);
     if (me.car !== -1) this.broadcast({ t: "car_owner", car: me.car, owner: "" }, ws);
     this.broadcast({ t: "leave", id: me.id }, ws);

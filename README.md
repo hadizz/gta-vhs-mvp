@@ -36,6 +36,23 @@ The start menu has your **name**, **Play online**, **Play solo** and **Instructi
 
 How it works: `relay/` is a Cloudflare Worker. Each room is a Durable Object that forwards messages between its players, gives out player slots, and decides who gets a car when two players try to enter it. Each game is in charge of its own player and the car it drives, and sends its state 12 times a second. When a bullet hits another player, the shooter's game asks the victim's game to fall over.
 
+## Weapons, demons and destruction
+
+- **Guns** (one at a time): pistol (20 bullets), SMG (40, fast), shotgun (8 shells, 6 pellets, short range).
+- **Grenades** (G or Q, phone: NADE): thrown toward the mouse, explode after a moment. Hurt everyone close, you included.
+- **Banana peels** (B or E, phone: PEEL): dropped behind you. Whoever steps on one slips and loses a heart; cars spin out; demons fall over.
+- **Destruction:** crates, red barrels (they explode and set off others), bins, hydrants, lamps and trees break from bullets, fast cars and explosions, and come back after 45 s.
+- **Demons** come in waves from the edges and chase the nearest player. Every third wave is a **boss fight**: a big demon with a health bar that throws fireballs and hits hard. Online, the player with the lowest slot runs the demons for everyone.
+- **Cars:** 20 seconds of driving, then you're dropped out and can't take a car for 10 seconds. Shooting a car hurts its driver; a driver who dies blows up with the car.
+- The map has invisible walls at its edge (white curb).
+- **Phones:** lower 3D resolution, no shadows or glow, 30 fps, to keep them cool.
+- If the connection drops (screen locked, tab in the background), the game reconnects by itself.
+
+## Watching the server
+
+- **Admin page** → "Live rooms": who is in each room, their car, when the server last heard from them, and how long they've been connected.
+- **Live server log:** run `npx wrangler tail` in `relay/`, or open Cloudflare dashboard → Workers → gta-vhs-relay → Logs. It logs every join and leave, with the reason ("closed" or "silent 45 s").
+
 ## Guns and med kits
 
 - Everyone starts **unarmed**. Pick up a gun from the street to get a pistol with **20 bullets**. When it's empty you're unarmed again.

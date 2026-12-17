@@ -140,6 +140,14 @@ func _physics_process(delta: float) -> void:
 
 
 func _bounce_off_walls(before: Vector3) -> void:
+	# Fast enough: smash through breakable props instead of bouncing off them.
+	if driving and before.length() > 6.0:
+		for i: int in get_slide_collision_count():
+			var other: Object = get_slide_collision(i).get_collider()
+			if other != null and other.has_method("smash"):
+				other.call("smash")
+				velocity = before * 0.75
+				return
 	for i: int in get_slide_collision_count():
 		var n: Vector3 = get_slide_collision(i).get_normal()
 		n.y = 0.0
@@ -207,6 +215,13 @@ func set_remote(on: bool) -> void:
 
 
 ## Hard placement (late-join snapshot or respawned car).
+## Drove over a banana peel: the car spins around and loses most of its speed.
+func spin_out() -> void:
+	velocity *= 0.3
+	var t := create_tween()
+	t.tween_property(self, "rotation:y", rotation.y + TAU, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
 func hit(dir: Vector3) -> void:
 	shot_at.emit(self, dir)
 

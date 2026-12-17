@@ -19,3 +19,7 @@ migrations_dir = "migrations"
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Logs in the Cloudflare dashboard (Workers > gta-vhs-relay > Logs) and for `wrangler tail`.
+[observability]
+enabled = true

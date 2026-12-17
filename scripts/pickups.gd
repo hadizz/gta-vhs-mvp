@@ -1,5 +1,5 @@
 extends Node3D
-## Guns and med kits lying around the streets.
+## Weapons (pistol, SMG, shotgun, grenades, banana peels) and med kits lying around.
 ## Online, the room server spawns them and decides who grabbed one first (relay/src/index.js);
 ## solo, this node spawns them itself with the same rules. Items sit on SPOTS by index,
 ## so the server only has to send a spot number.
@@ -21,8 +21,11 @@ const SPOTS: Array[Vector3] = [
 	Vector3(7.5, 0.0, 16.0), Vector3(-7.5, 0.0, 16.0), Vector3(7.5, 0.0, -16.0), Vector3(-7.5, 0.0, -16.0),
 	Vector3(7.5, 0.0, 36.0), Vector3(-7.5, 0.0, 36.0), Vector3(7.5, 0.0, -36.0), Vector3(-7.5, 0.0, -36.0),
 ]
-const MAX_GUNS: int = 3
+## Must match MAX_WEAPONS / MAX_MEDS / WEAPON_TYPES in relay/src/index.js.
+const MAX_WEAPONS: int = 5
 const MAX_MEDS: int = 2
+const WEAPON_TYPES: Array[String] = ["gun", "gun", "smg", "shotgun", "nade", "banana"]
+const TYPES: Array[String] = ["gun", "smg", "shotgun", "nade", "banana", "med"]
 const SPAWN_EVERY: float = 6.0
 const PICKUP_RADIUS: float = 1.4
 
@@ -66,7 +69,7 @@ func set_items(list: Array) -> void:
 
 
 func add_item(id: int, type: String, spot: int) -> void:
-	if _items.has(id) or spot < 0 or spot >= SPOTS.size() or not (type == "gun" or type == "med"):
+	if _items.has(id) or spot < 0 or spot >= SPOTS.size() or not TYPES.has(type):
 		return
 	var root := Node3D.new()
 	add_child(root)
@@ -78,6 +81,25 @@ func add_item(id: int, type: String, spot: int) -> void:
 		Util.box(node, Vector3(0.18, 0.26, 0.7), Vector3(0.0, 0.0, -0.05), Color(0.12, 0.12, 0.13))
 		Util.box(node, Vector3(0.16, 0.42, 0.18), Vector3(0.0, -0.25, 0.2), Color(0.30, 0.22, 0.16))
 		_glow(root, Color(1.0, 0.8, 0.25))
+	elif type == "smg":
+		Util.box(node, Vector3(0.2, 0.3, 0.9), Vector3(0.0, 0.0, -0.1), Color(0.18, 0.2, 0.24))
+		Util.box(node, Vector3(0.14, 0.45, 0.14), Vector3(0.0, -0.3, -0.05), Color(0.1, 0.1, 0.12))
+		Util.box(node, Vector3(0.14, 0.35, 0.16), Vector3(0.0, -0.22, 0.3), Color(0.1, 0.1, 0.12))
+		_glow(root, Color(0.3, 0.8, 1.0))
+	elif type == "shotgun":
+		Util.box(node, Vector3(0.16, 0.18, 1.3), Vector3(0.0, 0.05, -0.2), Color(0.2, 0.2, 0.22))
+		Util.box(node, Vector3(0.18, 0.34, 0.5), Vector3(0.0, -0.1, 0.55), Color(0.45, 0.28, 0.14))
+		_glow(root, Color(1.0, 0.45, 0.2))
+	elif type == "nade":
+		Util.sphere(node, 0.28, Vector3.ZERO, Color(0.25, 0.4, 0.18))
+		Util.box(node, Vector3(0.12, 0.16, 0.12), Vector3(0.0, 0.3, 0.0), Color(0.6, 0.6, 0.6))
+		Util.box(node, Vector3(0.05, 0.05, 0.25), Vector3(0.1, 0.32, 0.0), Color(0.75, 0.75, 0.75))
+		_glow(root, Color(0.5, 0.9, 0.2))
+	elif type == "banana":
+		for i: int in 5:
+			var a: float = -0.9 + 0.45 * float(i)
+			Util.box(node, Vector3(0.16, 0.16, 0.2), Vector3(sin(a) * 0.4, -cos(a) * 0.3 + 0.15, 0.0), Color(1.0, 0.85, 0.15))
+		_glow(root, Color(1.0, 0.95, 0.3))
 	else:
 		Util.box(node, Vector3(0.7, 0.5, 0.5), Vector3.ZERO, Color(0.95, 0.95, 0.92))
 		Util.box(node, Vector3(0.44, 0.13, 0.52), Vector3.ZERO, Color(0.9, 0.1, 0.1), 1.5)
@@ -107,17 +129,21 @@ func item_near(pos: Vector3, wants: Callable) -> Dictionary:
 
 func _restock(seed_all: bool) -> void:
 	while true:
-		var guns: int = 0
+		var weapons: int = 0
 		var meds: int = 0
 		var used: Dictionary = {}
 		for id: Variant in _items:
 			var item: Dictionary = _items[id]
 			used[int(item["spot"])] = true
-			if item["type"] == "gun":
-				guns += 1
-			else:
+			if item["type"] == "med":
 				meds += 1
-		var type: String = "gun" if guns < MAX_GUNS else ("med" if meds < MAX_MEDS else "")
+			else:
+				weapons += 1
+		var type: String = ""
+		if weapons < MAX_WEAPONS:
+			type = WEAPON_TYPES[randi() % WEAPON_TYPES.size()]
+		elif meds < MAX_MEDS:
+			type = "med"
 		if type == "":
 			return
 		var free: Array[int] = []
@@ -148,6 +174,8 @@ func _glow(parent: Node3D, color: Color) -> void:
 	ring.position.y = 0.06
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(ring)
+	if OS.has_feature("web_android") or OS.has_feature("web_ios"):
+		return  # no extra lights on phones (performance)
 	var light := OmniLight3D.new()
 	light.light_color = color
 	light.light_energy = 2.2

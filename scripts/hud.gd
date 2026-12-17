@@ -16,6 +16,12 @@ var _date_label: Label
 var _time_label: Label
 var _kills_label: Label
 var _name_label: Label
+var _car_label: Label
+var _gear_label: Label
+var _boss_view: Control
+var _boss: float = -1.0
+var _car_normal: LabelSettings
+var _car_hurry: LabelSettings
 var _room_label: Label
 var _feed_label: Label
 var _ammo_label: Label
@@ -57,6 +63,20 @@ func _ready() -> void:
 
 	_name_label = _label(_top_root, "", small, Vector2(1, 0), Vector2(-440, 72), 400.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	_kills_label = _label(_top_root, "KILLS 00", big, Vector2(1, 1), Vector2(-340, -74), 300.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	_gear_label = _label(_top_root, "", small, Vector2(0, 0), Vector2(40, 186), 520.0, HORIZONTAL_ALIGNMENT_LEFT)
+	_boss_view = Control.new()
+	_boss_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_view.anchor_left = 0.5
+	_boss_view.anchor_right = 0.5
+	_boss_view.offset_left = -260.0
+	_boss_view.offset_right = 260.0
+	_boss_view.offset_top = 140.0
+	_boss_view.offset_bottom = 176.0
+	_boss_view.draw.connect(_draw_boss.bind(font))
+	_top_root.add_child(_boss_view)
+	_car_normal = _settings(font, 30, Color(0.96, 0.96, 0.92), 0)
+	_car_hurry = _settings(font, 30, Color(1.0, 0.35, 0.25), 0)
+	_car_label = _label(_top_root, "", _car_normal, Vector2(0.5, 0), Vector2(-300, 100), 600.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_room_label = _label(_top_root, "", small, Vector2(0.5, 0), Vector2(-450, 72), 900.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_feed_label = _label(_top_root, "", msg, Vector2(0.5, 0.5), Vector2(-500, -150), 1000.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_feed_label.offset_bottom = _feed_label.offset_top + 60.0
@@ -88,12 +108,36 @@ func _fit_screen() -> void:
 	_root.size = vs / s
 
 
-func set_status(hearts: int, ammo: int, in_car: bool) -> void:
+func set_status(hearts: int, ammo: int, in_car: bool, gun: String = "", grenades: int = 0, bananas: int = 0) -> void:
 	if hearts != _hearts:
 		_hearts = hearts
 		_hearts_view.queue_redraw()
-	# Bullets left, big; nothing when unarmed.
+	# Bullets left, big; nothing when unarmed. Gun name and throwables in small text below.
 	_ammo_label.text = "• %d" % ammo if ammo > 0 and not in_car else ""
+	var parts: PackedStringArray = []
+	if ammo > 0 and gun != "" and not in_car:
+		parts.append(gun)
+	if grenades > 0:
+		parts.append("GRENADE x%d [G]" % grenades)
+	if bananas > 0:
+		parts.append("BANANA x%d [B]" % bananas)
+	_gear_label.text = "  ·  ".join(parts)
+
+
+## Boss health 0..1; negative hides the bar.
+func set_boss(health: float) -> void:
+	if not is_equal_approx(health, _boss):
+		_boss = health
+		_boss_view.queue_redraw()
+
+
+func _draw_boss(font: Font) -> void:
+	if _boss < 0.0:
+		return
+	var w: float = _boss_view.size.x
+	_boss_view.draw_rect(Rect2(0, 14, w, 20), Color(0, 0, 0, 0.6))
+	_boss_view.draw_rect(Rect2(3, 17, (w - 6) * clampf(_boss, 0.0, 1.0), 14), Color(0.85, 0.1, 0.15))
+	_boss_view.draw_string(font, Vector2(0, 10), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, w, 16, Color(1, 0.8, 0.8))
 
 
 func set_room(text: String) -> void:
@@ -104,6 +148,12 @@ func set_room(text: String) -> void:
 func show_message(text: String, seconds: float = 2.5) -> void:
 	_feed_label.text = text
 	_feed_time = seconds
+
+
+## Driving countdown ("CAR 12") or car cooldown ("NEXT CAR IN 7"); "" hides it.
+func set_car_timer(text: String, hurry: bool) -> void:
+	_car_label.text = text
+	_car_label.label_settings = _car_hurry if hurry else _car_normal
 
 
 ## Your name, top right under PLAY.

@@ -84,6 +84,12 @@ export const ADMIN_HTML = `<!DOCTYPE html>
       <div class="card"><div class="label">All time</div><div class="value" id="allPlayers">–</div><div class="note" id="allNote"></div></div>
     </div>
 
+    <h2>Live rooms (on the Cloudflare server right now)</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Room</th><th>Player</th><th>Slot</th><th>In car</th><th>Last message</th><th>Connected</th></tr></thead>
+      <tbody id="liveRooms"></tbody>
+    </table></div>
+
     <h2>Players over the last 24 hours</h2>
     <div class="card">
       <div class="chart" id="chart"></div>
@@ -232,6 +238,25 @@ async function load() {
   $("peak").textContent = Math.max(t.peak || 0, s.live);
   $("allPlayers").textContent = s.allTime.players || 0;
   $("allNote").textContent = "players · " + dur(s.allTime.total_ms) + " played · " + (s.allTime.kills || 0) + " kills";
+
+  // Live rooms
+  const lr = $("liveRooms");
+  lr.innerHTML = "";
+  for (const [room, d] of Object.entries(s.roomDetails || {})) {
+    const ps = d.players || [];
+    if (ps.length === 0) {
+      lr.insertAdjacentHTML("beforeend", "<tr><td>" + room + '</td><td colspan="5" style="text-align:left;color:var(--muted)">empty · ' + (d.items || 0) + " items on the map</td></tr>");
+      continue;
+    }
+    for (const p of ps) {
+      const tr = document.createElement("tr");
+      const cells = [room + " · " + (d.items || 0) + " items", p.name, "P" + (p.slot + 1), p.car >= 0 ? "car " + (p.car + 1) : "–",
+        p.seenAgo + " s ago", dur(p.joinedAgo * 1000)];
+      for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); }
+      if (p.seenAgo > 20) tr.style.color = "var(--muted)";
+      lr.appendChild(tr);
+    }
+  }
 
   // 24 h chart
   const max = Math.max(1, ...s.hours.map((h) => Math.max(h.live, h.online)));

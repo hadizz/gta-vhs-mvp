@@ -23,6 +23,7 @@ const FIRE_COLOR := Color(1.0, 0.3, 0.25, 0.7)
 var player: Node3D
 ## CAR button shows only when this is true (near a free car, or driving). Set by main.gd.
 var show_car: bool = false
+var _release_in: Dictionary = {}  # action -> frames until release (one-shot presses)
 
 var _active: bool = false
 var _move_touch: int = -1
@@ -58,9 +59,27 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## A finger lift can get lost (notification, system swipe, app switch): forget every touch,
+## or a stuck finger would block a stick or button until reload.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT \
+			or what == NOTIFICATION_APPLICATION_PAUSED:
+		_move_touch = -1
+		_fire_touch = -1
+		_move_vec = Vector2.ZERO
+		for action: Variant in _pressed.keys():
+			Input.action_release(action)
+		_pressed.clear()
+
+
 func _process(_delta: float) -> void:
 	if not _active:
 		return
+	for action: Variant in _release_in.keys():
+		_release_in[action] = int(_release_in[action]) - 1
+		if int(_release_in[action]) <= 0:
+			Input.action_release(action)
+			_release_in.erase(action)
 	_layout_buttons()
 	_set_axis("move_left", "move_right", _move_vec.x)
 	_set_axis("move_up", "move_down", _move_vec.y)
@@ -91,6 +110,9 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
 			var action: StringName = b["action"]
 			if action == &"shoot":
 				_fire_touch = index  # held until this finger lifts
+			elif action == &"grenade" or action == &"banana":
+				Input.action_press(action)  # player.gd reads "just pressed"
+				_release_in[action] = 2
 			else:
 				_tap_action(action)
 			return
@@ -151,6 +173,8 @@ func _layout_buttons() -> void:
 	_buttons = [
 		{"label": "FIRE", "action": &"shoot", "center": fire_c, "radius": FIRE_RADIUS * _s},
 		{"label": "CAR", "action": &"interact", "center": fire_c - Vector2(0.0, FIRE_RADIUS * _s + 90.0 * _s), "radius": 62.0 * _s},
+		{"label": "NADE", "action": &"grenade", "center": fire_c - Vector2(FIRE_RADIUS * _s + 80.0 * _s, 10.0 * _s), "radius": 50.0 * _s},
+		{"label": "PEEL", "action": &"banana", "center": fire_c - Vector2(FIRE_RADIUS * _s + 60.0 * _s, FIRE_RADIUS * _s + 50.0 * _s), "radius": 44.0 * _s},
 		{"label": "VHS", "action": &"toggle_vhs", "center": Vector2(w * 0.5 - 70.0 * _s, 140.0 * _s), "radius": 40.0 * _s},
 		{"label": "R", "action": &"restart", "center": Vector2(w * 0.5 + 70.0 * _s, 140.0 * _s), "radius": 40.0 * _s},
 	]
@@ -182,7 +206,14 @@ func _draw() -> void:
 
 
 func _button_on(b: Dictionary) -> bool:
-	return b["action"] != &"interact" or show_car
+	match b["action"]:
+		&"interact":
+			return show_car
+		&"grenade":
+			return is_instance_valid(player) and int(player.get("grenades")) > 0
+		&"banana":
+			return is_instance_valid(player) and int(player.get("bananas")) > 0
+	return true
 
 
 func _draw_stick(center: Vector2, vec: Vector2, knob: Color) -> void:
